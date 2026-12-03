@@ -12,20 +12,63 @@
   window.__trendingHomeLoaded = true;
 
   const SOURCES = [
-    "37i9dQZF1DWWhB4HOWKFQc", // Lagi Viral
-    "73V05DXMvOSX9c5ZyW4dIS", // Lagu Instagram Reels
-    "6t2oWKbBxpvgQPtn1crSwU", // FYP Lagu Viral
-    "5nIgRjJEDmJ2fkGZp9wWpq", // Lagu Viral Trending
+    { id: "37i9dQZF1DWWhB4HOWKFQc", tab: "indonesia" }, // Lagi Viral
+    { id: "73V05DXMvOSX9c5ZyW4dIS", tab: "ig" }, // Lagu Instagram Reels
+    { id: "6t2oWKbBxpvgQPtn1crSwU", tab: "tiktok" }, // FYP Lagu Viral
+    { id: "5nIgRjJEDmJ2fkGZp9wWpq", tab: "indonesia" }, // Lagu Viral Trending
+  ];
+  const TABS = [
+    { id: "all", label: "Semua" },
+    { id: "ig", label: "IG Reels" },
+    { id: "tiktok", label: "TikTok" },
+    { id: "indonesia", label: "Indonesia" },
   ];
   const ROW_ID = "trending-home-row";
   const HOME = ".main-gridContainer-homepageContent, .main-home-content";
   const MAX_SONGS = 20;
-  const PER_PLAYLIST = 50;
-  const CACHE_MS = 60 * 60 * 1000;
+  const PER_PLAYLIST = 300;
+  const KEEP_PER_PLAYLIST = 80;
+  const CACHE_MS = 6 * 60 * 60 * 1000;
   const RETRY_MS = 60 * 1000;
+  const DAY_MS = 24 * 60 * 60 * 1000;
+  const CACHE_KEY = "trending-home:cache:v1";
+  const TAB_KEY = "trending-home:tab";
 
-  const state = { songs: [], status: "loading", nextLoadAt: 0, busy: false };
+  const state = { cache: readCache(), tab: readTab(), songs: [], nextTryAt: 0, busy: false, failed: false };
   let row = null;
+
+  // Cache shape: { [playlistId]: { at: number, songs: Song[] } }
+  function readCache() {
+    const cache = {};
+    try {
+      const saved = JSON.parse(localStorage.getItem(CACHE_KEY)) ?? {};
+      for (const { id } of SOURCES) {
+        const entry = saved[id];
+        if (!Number.isFinite(entry?.at) || entry.at > Date.now() || !Array.isArray(entry.songs)) continue;
+        const songs = entry.songs.filter((s) => s?.uri && s.title && s.key);
+        if (songs.length) cache[id] = { at: entry.at, songs };
+      }
+    } catch {
+      // A broken cache is ignored and replaced on the next load.
+    }
+    return cache;
+  }
+
+  function readTab() {
+    try {
+      const saved = localStorage.getItem(TAB_KEY);
+      if (TABS.some((t) => t.id === saved)) return saved;
+    } catch {}
+    return "all";
+  }
+
+  function save(key, value) {
+    try {
+      localStorage.setItem(key, value);
+    } catch (error) {
+      console.warn("[Trending Home] Could not save", error);
+    }
+  }
 
   function el(tag, className, text) {
     const node = document.createElement(tag);
@@ -41,55 +84,101 @@
     return url.startsWith("spotify:image:") ? `https://i.scdn.co/image/${url.slice(14)}` : url;
   }
 
-  function toSong(track) {
+  // Same song released under different links gets the same key.
+  function songKey(title, artist) {
+    const name = title.toLowerCase().replace(/\s*[([](feat\.?|ft\.?|with|from)\s[^)\]]*[)\]]/g, "").trim();
+    return `${name}|${artist.toLowerCase()}`;
+  }
+
+  function toSong(track, index, all) {
     if (!track?.uri?.startsWith("spotify:track:") || track.isPlayable === false || !track.name) return null;
+    const artists = (track.artists ?? []).map((a) => a.name);
     return {
       uri: track.uri,
+      key: songKey(track.name, artists[0] ?? ""),
       title: track.name,
-      artist: (track.artists ?? []).map((a) => a.name).join(", "),
+      artist: artists.join(", "),
       albumUri: track.album?.uri ?? "",
       image: imageUrl(track),
+      addedAt: new Date(track.addedAt ?? 0).getTime() || 0,
+      position: 1 - index / all.length,
     };
   }
 
-  // Takes one song from each playlist in turn, skipping repeats.
-  function mix(lists) {
-    const seen = new Set();
-    const songs = [];
-    for (let i = 0; i < PER_PLAYLIST && songs.length < MAX_SONGS; i++) {
-      for (const list of lists) {
-        const song = list[i];
-        if (!song || seen.has(song.uri) || songs.length >= MAX_SONGS) continue;
-        seen.add(song.uri);
-        songs.push(song);
+  // Newly added songs count most, then songs near the top of the playlist.
+  function score(song, now) {
+    const days = Math.max(0, now - song.addedAt) / DAY_MS;
+    return Math.exp(-days / 14) + 0.5 * song.position;
+  }
+
+  // A song in several playlists collects the score of each one.
+  function rank(tab) {
+    const now = Date.now();
+    const merged = new Map();
+    for (const source of SOURCES) {
+      if (tab !== "all" && source.tab !== tab) continue;
+      const counted = new Set();
+      for (const song of state.cache[source.id]?.songs ?? []) {
+        if (counted.has(song.key)) continue;
+        counted.add(song.key);
+        const entry = merged.get(song.key) ?? { song, total: 0 };
+        entry.total += score(song, now);
+        merged.set(song.key, entry);
       }
     }
-    return songs;
+    return [...merged.values()].sort((a, b) => b.total - a.total).slice(0, MAX_SONGS).map((e) => e.song);
+  }
+
+  function isFresh(id) {
+    return Date.now() - (state.cache[id]?.at ?? 0) < CACHE_MS;
   }
 
   async function load() {
-    if (state.busy || Date.now() < state.nextLoadAt) return;
+    if (state.busy || Date.now() < state.nextTryAt) return;
+    const stale = SOURCES.filter((s) => !isFresh(s.id));
+    if (!stale.length) return;
     state.busy = true;
     const results = await Promise.allSettled(
-      SOURCES.map((id) => S.Platform.PlaylistAPI.getContents(`spotify:playlist:${id}`, { offset: 0, limit: PER_PLAYLIST }))
+      stale.map((s) => S.Platform.PlaylistAPI.getContents(`spotify:playlist:${s.id}`, { offset: 0, limit: PER_PLAYLIST }))
     );
-    const lists = results.map((result, i) => {
-      if (result.status === "rejected") {
-        console.warn(`[Trending Home] Could not read playlist ${SOURCES[i]}`, result.reason);
-        return [];
+    const now = Date.now();
+    let failed = false;
+    results.forEach((result, i) => {
+      const { id } = stale[i];
+      const songs = (result.value?.items ?? []).map(toSong).filter(Boolean);
+      if (!songs.length) {
+        // Keep the old songs for this playlist and try again later.
+        failed = true;
+        console.warn(`[Trending Home] Could not read playlist ${id}`, result.reason);
+        return;
       }
-      return (result.value?.items ?? []).map(toSong).filter(Boolean);
+      songs.sort((a, b) => score(b, now) - score(a, now));
+      state.cache[id] = { at: now, songs: songs.slice(0, KEEP_PER_PLAYLIST) };
     });
-    const songs = mix(lists);
-    if (songs.length) {
-      state.songs = songs;
-      state.status = "ready";
-    } else if (!state.songs.length) {
-      state.status = "error";
-    }
-    state.nextLoadAt = Date.now() + (songs.length ? CACHE_MS : RETRY_MS);
+    save(CACHE_KEY, JSON.stringify(state.cache));
+    state.failed = failed;
+    state.nextTryAt = failed ? now + RETRY_MS : 0;
     state.busy = false;
     render();
+  }
+
+  function selectTab(id) {
+    state.tab = id;
+    save(TAB_KEY, id);
+    render();
+    row.querySelector(".th-tab[aria-pressed=true]")?.focus();
+  }
+
+  function tabBar() {
+    const bar = el("div", "th-tabs");
+    for (const tab of TABS) {
+      const button = el("button", "th-tab", tab.label);
+      button.type = "button";
+      button.setAttribute("aria-pressed", String(tab.id === state.tab));
+      button.addEventListener("click", () => selectTab(tab.id));
+      bar.append(button);
+    }
+    return bar;
   }
 
   async function play(index) {
@@ -148,15 +237,14 @@
       row = el("div");
       row.id = ROW_ID;
     }
+    state.songs = rank(state.tab);
     const list = el("div", "th-list");
-    if (state.status === "ready") {
+    if (state.songs.length) {
       list.append(...state.songs.map(card));
-    } else if (state.status === "error") {
-      list.append(el("p", "th-message", "Lagu trending belum bisa dimuat."));
     } else {
-      list.append(el("p", "th-message", "Memuat lagu..."));
+      list.append(el("p", "th-message", state.failed ? "Lagu trending belum bisa dimuat." : "Memuat lagu..."));
     }
-    row.replaceChildren(el("h2", "th-heading", "🔥 Lagi Trending"), list);
+    row.replaceChildren(el("h2", "th-heading", "🔥 Lagi Trending"), tabBar(), list);
   }
 
   function mount() {
@@ -176,6 +264,9 @@
   style.textContent = `
 #${ROW_ID} { order: -1; grid-column: 1 / -1; min-width: 0; }
 #${ROW_ID} .th-heading { font-size: 1.5rem; font-weight: 700; margin-bottom: 8px; color: var(--spice-text); }
+#${ROW_ID} .th-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+#${ROW_ID} .th-tab { padding: 6px 12px; border: 0; border-radius: 16px; background: rgba(var(--spice-rgb-selected-row), 0.15); color: var(--spice-text); font-size: 0.875rem; cursor: pointer; }
+#${ROW_ID} .th-tab[aria-pressed="true"] { background: var(--spice-text); color: var(--spice-main); }
 #${ROW_ID} .th-list { display: flex; align-items: flex-start; overflow-x: auto; scrollbar-width: thin; }
 #${ROW_ID} .th-card { box-sizing: border-box; flex: 0 0 176px; min-width: 0; padding: 12px; border-radius: 6px; cursor: pointer; }
 #${ROW_ID} .th-card:hover, #${ROW_ID} .th-card:focus-visible { background: rgba(var(--spice-rgb-selected-row), 0.1); }
