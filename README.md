@@ -25,9 +25,3 @@ Songs rank higher when they were added recently, sit near the top of a playlist,
 spicetify config extensions trendingHome.js
 spicetify apply
 ```
-
-## Before publishing
-
-- [x] Build and test the extension
-- [x] Add `preview.png`
-- [ ] Make the repo public and add the `spicetify-extensions` topic
