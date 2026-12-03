@@ -22,8 +22,9 @@
   const MAX_SONGS = 20;
   const PER_PLAYLIST = 50;
   const CACHE_MS = 60 * 60 * 1000;
+  const RETRY_MS = 60 * 1000;
 
-  const state = { songs: [], status: "loading", loadedAt: 0, busy: false };
+  const state = { songs: [], status: "loading", nextLoadAt: 0, busy: false };
   let row = null;
 
   function el(tag, className, text) {
@@ -67,7 +68,7 @@
   }
 
   async function load() {
-    if (state.busy || Date.now() - state.loadedAt < CACHE_MS) return;
+    if (state.busy || Date.now() < state.nextLoadAt) return;
     state.busy = true;
     const results = await Promise.allSettled(
       SOURCES.map((id) => S.Platform.PlaylistAPI.getContents(`spotify:playlist:${id}`, { offset: 0, limit: PER_PLAYLIST }))
@@ -83,10 +84,10 @@
     if (songs.length) {
       state.songs = songs;
       state.status = "ready";
-      state.loadedAt = Date.now();
     } else if (!state.songs.length) {
       state.status = "error";
     }
+    state.nextLoadAt = Date.now() + (songs.length ? CACHE_MS : RETRY_MS);
     state.busy = false;
     render();
   }
