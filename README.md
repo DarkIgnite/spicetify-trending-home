@@ -1,24 +1,33 @@
 # Trending Home
 
-A Spicetify extension that will add a row of trending songs to the Spotify home page.
+A Spicetify extension that adds a row of trending songs to the Spotify home page.
 
-> Work in progress. Not ready to install yet.
+![Trending Home preview](preview.png)
 
-## Planned features
+## Features
 
 - Trending songs collected from public Spotify playlists
-- Tabs for All, IG Reels, TikTok, and Indonesia
+- Tabs for all songs, IG Reels, TikTok, and Indonesia
 - Play songs straight from the home page
-- Choose your own source playlists
+- Add or remove source playlists
+- Songs are saved for 6 hours, with a button to refresh sooner
 
-Song trends come from playlists. They are not official Instagram or TikTok rankings.
+The extension's text is in Indonesian.
 
-## Checklist
+Songs rank higher when they were added recently, sit near the top of a playlist, or appear in several playlists. These are not official Instagram or TikTok rankings.
 
-- [x] Test reading playlists
-- [x] Basic song row and play button
-- [x] Ranking, tabs, and 6-hour cache
-- [x] Refresh and settings
-- [ ] Final testing
-- [ ] Add `preview.png`
+## Manual install
+
+1. Copy `trendingHome.js` to your Spicetify `Extensions` folder.
+2. Run:
+
+```
+spicetify config extensions trendingHome.js
+spicetify apply
+```
+
+## Before publishing
+
+- [x] Build and test the extension
+- [x] Add `preview.png`
 - [ ] Make the repo public and add the `spicetify-extensions` topic

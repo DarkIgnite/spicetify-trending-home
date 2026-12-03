@@ -29,7 +29,8 @@
   const PER_PLAYLIST = 300;
   const KEEP_PER_PLAYLIST = 80;
   const CACHE_MS = 6 * 60 * 60 * 1000;
-  const RETRY_MS = 60 * 1000;
+  const RETRY_MS = 5 * 60 * 1000;
+  const TIMEOUT_MS = 15 * 1000;
   const DAY_MS = 24 * 60 * 60 * 1000;
   const CACHE_KEY = "trending-home:cache:v1";
   const TAB_KEY = "trending-home:tab";
@@ -159,8 +160,19 @@
     return Date.now() - (state.cache[id]?.at ?? 0) < CACHE_MS;
   }
 
+  // Spotify can leave a request hanging when the connection drops.
+  function withTimeout(promise) {
+    let timer;
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error("Timed out")), TIMEOUT_MS);
+    });
+    return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+  }
+
   async function fetchSongs(id) {
-    const result = await S.Platform.PlaylistAPI.getContents(`spotify:playlist:${id}`, { offset: 0, limit: PER_PLAYLIST });
+    const result = await withTimeout(
+      S.Platform.PlaylistAPI.getContents(`spotify:playlist:${id}`, { offset: 0, limit: PER_PLAYLIST })
+    );
     const songs = (result?.items ?? []).map(toSong).filter(Boolean);
     if (!songs.length) throw new Error("No playable songs");
     const now = Date.now();
@@ -235,7 +247,7 @@
       return "Playlist tidak bisa dibaca atau kosong.";
     }
     try {
-      name = (await S.Platform.PlaylistAPI.getMetadata(`spotify:playlist:${id}`))?.name || id;
+      name = (await withTimeout(S.Platform.PlaylistAPI.getMetadata(`spotify:playlist:${id}`)))?.name || id;
     } catch {
       // The ID is shown when the name is unavailable.
     }
