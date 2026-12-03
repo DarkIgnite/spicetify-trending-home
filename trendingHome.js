@@ -98,13 +98,13 @@
   };
   let language = readLanguage();
 
-  // "auto" follows Spotify: Indonesian when Spotify is in Indonesian, otherwise English.
+  // English is the default. "auto" follows Spotify: Indonesian when Spotify is in Indonesian, otherwise English.
   function readLanguage() {
     try {
       const saved = localStorage.getItem(LANG_KEY);
-      if (saved === "id" || saved === "en") return saved;
+      if (["en", "id", "auto"].includes(saved)) return saved;
     } catch {}
-    return "auto";
+    return "en";
   }
 
   function t(key) {
@@ -112,6 +112,7 @@
     return TEXT[/^id(-|_|$)/i.test(locale) ? "id" : "en"][key];
   }
 
+  const PLAY_ICON = '<path d="M6 4.2v15.6c0 .6.6.9 1.1.6l13.4-7.8c.5-.3.5-.9 0-1.2L7.1 3.6c-.5-.3-1.1 0-1.1.6z"/>';
   const REFRESH_ICON = '<path d="M20 12a8 8 0 1 1-2.3-5.7L20 8.5"/><path d="M20 3.5v5h-5"/>';
   const SETTINGS_ICON = '<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="3"/><circle cx="8" cy="17" r="3"/>';
   const MAX_SOURCES = 15;
@@ -410,7 +411,7 @@
     root.addEventListener("click", (event) => event.stopPropagation());
     const langRow = el("label", "th-language", t("language"));
     const lang = el("select");
-    for (const [value, label] of [["auto", t("auto")], ["id", "Indonesia"], ["en", "English"]]) {
+    for (const [value, label] of [["en", "English"], ["id", "Indonesia"], ["auto", t("auto")]]) {
       const option = el("option", "", label);
       option.value = value;
       lang.append(option);
@@ -506,7 +507,8 @@
       img.loading = "lazy";
       cover.append(img);
     }
-    const button = el("button", "th-play", "▶");
+    const button = el("button", "th-play");
+    button.innerHTML = `<svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor" aria-hidden="true">${PLAY_ICON}</svg>`;
     button.type = "button";
     button.setAttribute("aria-label", `${t("play")} ${song.title}`);
     button.addEventListener("click", (event) => {
@@ -590,7 +592,7 @@
 #${ROW_ID} .th-card:hover, #${ROW_ID} .th-card:focus-visible { background: rgba(var(--spice-rgb-selected-row), 0.1); }
 #${ROW_ID} .th-cover { position: relative; aspect-ratio: 1; margin-bottom: 8px; border-radius: 6px; overflow: hidden; background: var(--spice-card); }
 #${ROW_ID} .th-cover img { width: 100%; height: 100%; object-fit: cover; }
-#${ROW_ID} .th-play { position: absolute; right: 8px; bottom: 8px; width: 44px; height: 44px; border: 0; border-radius: 50%; background: var(--spice-button); color: var(--spice-main); font-size: 16px; opacity: 0; cursor: pointer; }
+#${ROW_ID} .th-play { position: absolute; right: 8px; bottom: 8px; display: flex; align-items: center; justify-content: center; padding: 0; width: 48px; height: 48px; border: 0; border-radius: 50%; background: var(--spice-button); color: #000; opacity: 0; cursor: pointer; }
 #${ROW_ID} .th-card:hover .th-play, #${ROW_ID} .th-play:focus-visible, #${ROW_ID} .th-card:focus-visible .th-play { opacity: 1; }
 #${ROW_ID} .th-title, #${ROW_ID} .th-artist { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #${ROW_ID} .th-title { color: var(--spice-text); }

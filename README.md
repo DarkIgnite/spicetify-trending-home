@@ -12,7 +12,7 @@ A Spicetify extension that adds a row of trending songs to the Spotify home page
 - Add or remove source playlists
 - Songs are saved for 6 hours, with a button to refresh sooner
 
-Available in English and Indonesian. The language follows Spotify and can be changed in settings.
+Available in English and Indonesian. English is the default. You can change the language in settings.
 
 Songs rank higher when they were added recently, sit near the top of a playlist, or appear in several playlists. These are not official Instagram or TikTok rankings.
 
