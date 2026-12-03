@@ -11,17 +11,71 @@
   if (window.__trendingHomeLoaded) return;
   window.__trendingHomeLoaded = true;
 
-  const DEFAULT_SOURCES = [
-    { id: "37i9dQZF1DWWhB4HOWKFQc", tab: "indonesia", name: "Lagi Viral" },
+  const GLOBAL = "GLOBAL";
+  // Spotify "Top 50" playlist for each country.
+  const TOP_50 = {
+    AE: "37i9dQZEVXbM4UZuIrvHvA",
+    AR: "37i9dQZEVXbMMy2roB9myp",
+    AT: "37i9dQZEVXbKNHh6NIXu36",
+    AU: "37i9dQZEVXbJPcfkRz0wJ0",
+    BE: "37i9dQZEVXbJNSeeHswcKB",
+    BR: "37i9dQZEVXbMXbN3EUUhlg",
+    CA: "37i9dQZEVXbKj23U1GF4IR",
+    CH: "37i9dQZEVXbJiyhoAPEfMK",
+    CL: "37i9dQZEVXbL0GavIqMTeb",
+    CO: "37i9dQZEVXbOa2lmxNORXQ",
+    DE: "37i9dQZEVXbJiZcmkrIHGU",
+    DK: "37i9dQZEVXbL3J0k32lWnN",
+    EG: "37i9dQZEVXbLn7RQmT5Xv2",
+    ES: "37i9dQZEVXbNFJfN1Vw8d9",
+    FI: "37i9dQZEVXbMxcczTSoGwZ",
+    FR: "37i9dQZEVXbIPWwFssbupI",
+    GB: "37i9dQZEVXbLnolsZ8PSNw",
+    HK: "37i9dQZEVXbLwpL8TjsxOG",
+    IE: "37i9dQZEVXbKM896FDX8L1",
+    IN: "37i9dQZEVXbLZ52XmnySJg",
+    IT: "37i9dQZEVXbIQnj7RRhdSX",
+    JP: "37i9dQZEVXbKXQ4mDTEBXq",
+    KR: "37i9dQZEVXbNxXF4SkHj9F",
+    MX: "37i9dQZEVXbO3qyFxbkOE1",
+    MY: "37i9dQZEVXbJlfUljuZExa",
+    NG: "37i9dQZEVXbKY7jLzlJ11V",
+    NL: "37i9dQZEVXbKCF6dqVpDkS",
+    NO: "37i9dQZEVXbJvfa0Yxg7E7",
+    NZ: "37i9dQZEVXbM8SIrkERIYl",
+    PE: "37i9dQZEVXbJfdy5b0KP7W",
+    PH: "37i9dQZEVXbNBz9cRCSFkY",
+    PL: "37i9dQZEVXbN6itCcaL3Tt",
+    PT: "37i9dQZEVXbKyJS56d1pgi",
+    SA: "37i9dQZEVXbLrQBcXqUtaC",
+    SG: "37i9dQZEVXbK4gjvS1FjPY",
+    TH: "37i9dQZEVXbMnz8KIWsvf9",
+    TR: "37i9dQZEVXbIVYVBNw9D5K",
+    TW: "37i9dQZEVXbMnZEatlMSiu",
+    US: "37i9dQZEVXbLRQDuF5jeBp",
+    VN: "37i9dQZEVXbLdGSmz6xilI",
+    ZA: "37i9dQZEVXbMH2jvi6jvjk",
+  };
+  const INTERNATIONAL_SOURCES = [
+    { id: "6zj0xcWpfE8WNwxcFWJ2QT", tab: "ig", name: "Instagram Reels Songs 2026" },
+    { id: "0SRdjSDz4RsuozwHv1zhvr", tab: "tiktok", name: "Best TikTok Viral Songs 2026" },
+  ];
+  const GLOBAL_SOURCES = [
+    { id: "37i9dQZEVXbMDoHDwVN2tF", tab: "local", name: "Top 50 - Global" },
+    { id: "37i9dQZF1DX2L0iB23Enbq", tab: "local", name: "Viral Hits" },
+    ...INTERNATIONAL_SOURCES,
+  ];
+  const INDONESIA_SOURCES = [
+    { id: "37i9dQZF1DWWhB4HOWKFQc", tab: "local", name: "Lagi Viral" },
     { id: "73V05DXMvOSX9c5ZyW4dIS", tab: "ig", name: "Lagu Instagram Reels 2026" },
     { id: "6t2oWKbBxpvgQPtn1crSwU", tab: "tiktok", name: "FYP Lagu Viral" },
-    { id: "5nIgRjJEDmJ2fkGZp9wWpq", tab: "indonesia", name: "Lagu Viral Trending" },
+    { id: "5nIgRjJEDmJ2fkGZp9wWpq", tab: "local", name: "Lagu Viral Trending" },
   ];
   const TABS = [
     { id: "all", label: null },
     { id: "ig", label: "IG Reels" },
     { id: "tiktok", label: "TikTok" },
-    { id: "indonesia", label: "Indonesia" },
+    { id: "local", label: null },
   ];
   const ROW_ID = "trending-home-row";
   const HOME = ".main-gridContainer-homepageContent, .main-home-content";
@@ -35,6 +89,9 @@
   const CACHE_KEY = "trending-home:cache:v2";
   const TASTE_KEY = "trending-home:taste:v1";
   const TAB_KEY = "trending-home:tab";
+  const COUNTRY_KEY = "trending-home:country";
+  const LAST_COUNTRY_KEY = "trending-home:last-country";
+  const EDITS_KEY = "trending-home:edits";
   const SOURCES_KEY = "trending-home:sources";
   const LANG_KEY = "trending-home:language";
   const TEXT = {
@@ -63,6 +120,8 @@
       loading: "Memuat lagu...",
       emptyTab: "Belum ada playlist untuk tab ini. Tambahkan lewat tombol pengaturan.",
       loadError: "Lagu trending belum bisa dimuat.",
+      country: "Negara",
+      autoCountry: "Otomatis",
       language: "Bahasa",
       auto: "Ikuti Spotify",
       play: "Putar",
@@ -94,6 +153,8 @@
       loading: "Loading songs...",
       emptyTab: "No playlists for this tab yet. Add one in settings.",
       loadError: "Could not load trending songs.",
+      country: "Country",
+      autoCountry: "Automatic",
       language: "Language",
       auto: "Follow Spotify",
       play: "Play",
@@ -112,9 +173,13 @@
     return "en";
   }
 
-  function t(key) {
+  function isIndonesian() {
     const locale = language === "auto" ? (S.Locale?.getLocale?.() ?? "en") : language;
-    return TEXT[/^id(-|_|$)/i.test(locale) ? "id" : "en"][key];
+    return /^id(-|_|$)/i.test(locale);
+  }
+
+  function t(key) {
+    return TEXT[isIndonesian() ? "id" : "en"][key];
   }
 
   const PLAY_ICON = '<path d="M6 4.2v15.6c0 .6.6.9 1.1.6l13.4-7.8c.5-.3.5-.9 0-1.2L7.1 3.6c-.5-.3-1.1 0-1.1.6z"/>';
@@ -123,28 +188,131 @@
   const MAX_SOURCES = 15;
   const PLAYLIST_ID = /^[A-Za-z0-9]{22}$/;
 
-  const sources = readSources();
-  const state = { sources, cache: readCache(sources), tab: readTab(), taste: readTaste(), tasteBusy: false, nextTasteTryAt: 0, nextTryAt: 0, busy: false, failed: false };
+  const state = {
+    ready: false,
+    detected: GLOBAL,
+    countryChoice: readCountryChoice(),
+    edits: readEdits(),
+    sources: [],
+    cache: {},
+    tab: readTab(),
+    taste: readTaste(),
+    tasteBusy: false,
+    nextTasteTryAt: 0,
+    nextTryAt: 0,
+    busy: false,
+    failed: false,
+  };
   let row = null;
 
-  function readSources() {
+  function hasCountry(code) {
+    return code === GLOBAL || code === "ID" || Object.hasOwn(TOP_50, code);
+  }
+
+  function readCountryChoice() {
     try {
-      const saved = JSON.parse(localStorage.getItem(SOURCES_KEY));
-      if (Array.isArray(saved)) {
-        const seen = new Set();
-        return saved
-          .filter((s) => {
-            const ok = PLAYLIST_ID.test(s?.id) && s.tab !== "all" && TABS.some((tab) => tab.id === s.tab) && !seen.has(s.id);
-            if (ok) seen.add(s.id);
-            return ok;
-          })
-          .slice(0, MAX_SOURCES)
-          .map((s) => ({ id: s.id, tab: s.tab, name: String(s.name || s.id) }));
+      const saved = localStorage.getItem(COUNTRY_KEY);
+      if (hasCountry(saved)) return saved;
+    } catch {}
+    return "auto";
+  }
+
+  // The country of the Spotify account, or the last known one.
+  async function detectCountry() {
+    let code = "";
+    try {
+      code = (await withTimeout(S.Platform.ProductStateAPI.getValues(), 5000))?.country;
+      if (code) save(LAST_COUNTRY_KEY, code);
+    } catch (error) {
+      console.warn("[Trending Home] Could not read the country", error);
+    }
+    try {
+      code ||= localStorage.getItem(LAST_COUNTRY_KEY);
+    } catch {}
+    return hasCountry(code) ? code : GLOBAL;
+  }
+
+  function country() {
+    return state.countryChoice === "auto" ? state.detected : state.countryChoice;
+  }
+
+  function countryName(code) {
+    if (code === GLOBAL) return "Global";
+    try {
+      return new Intl.DisplayNames([isIndonesian() ? "id" : "en"], { type: "region" }).of(code);
+    } catch {
+      return code;
+    }
+  }
+
+  function tabLabel(tab) {
+    if (tab.id === "local") return countryName(country());
+    return tab.label ?? t(tab.id);
+  }
+
+  function defaultSources(code) {
+    if (code === "ID") return INDONESIA_SOURCES;
+    if (!Object.hasOwn(TOP_50, code)) return GLOBAL_SOURCES;
+    const top = { id: TOP_50[code], tab: "local", name: `Top 50 - ${countryName(code)}` };
+    return [top, ...INTERNATIONAL_SOURCES];
+  }
+
+  function cleanSources(list) {
+    const seen = new Set();
+    const result = [];
+    for (const item of Array.isArray(list) ? list : []) {
+      const tab = item?.tab === "indonesia" ? "local" : item?.tab;
+      if (!PLAYLIST_ID.test(item?.id) || tab === "all" || !TABS.some((x) => x.id === tab) || seen.has(item.id)) continue;
+      seen.add(item.id);
+      result.push({ id: item.id, tab, name: String(item.name || item.id) });
+    }
+    return result.slice(0, MAX_SOURCES);
+  }
+
+  // Only changes to the default list are saved, so they survive a country change.
+  function readEdits() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(EDITS_KEY));
+      if (saved) {
+        const removed = Array.isArray(saved.removed) ? saved.removed.filter((id) => PLAYLIST_ID.test(id)) : [];
+        return { added: cleanSources(saved.added), removed };
+      }
+      // Older versions saved the full list.
+      const old = JSON.parse(localStorage.getItem(SOURCES_KEY));
+      if (Array.isArray(old)) {
+        const list = cleanSources(old);
+        return {
+          added: list.filter((s) => !INDONESIA_SOURCES.some((d) => d.id === s.id)),
+          removed: INDONESIA_SOURCES.filter((d) => !list.some((s) => s.id === d.id)).map((d) => d.id),
+        };
       }
     } catch {
       // Broken settings fall back to the defaults.
     }
-    return DEFAULT_SOURCES.map((s) => ({ ...s }));
+    return { added: [], removed: [] };
+  }
+
+  function buildSources() {
+    const defaults = defaultSources(country()).filter((s) => !state.edits.removed.includes(s.id));
+    const added = state.edits.added.filter((s) => !defaults.some((d) => d.id === s.id));
+    return [...defaults, ...added].slice(0, MAX_SOURCES);
+  }
+
+  function start(code) {
+    state.detected = code;
+    state.sources = buildSources();
+    state.cache = readCache(state.sources);
+    state.ready = true;
+  }
+
+  function setCountry(choice) {
+    state.countryChoice = choice;
+    save(COUNTRY_KEY, choice);
+    state.sources = buildSources();
+    state.nextTryAt = 0;
+    saveCache();
+    render();
+    load();
   }
 
   // Cache shape: { [playlistId]: { at: number, songs: Song[] } }
@@ -166,7 +334,8 @@
 
   function readTab() {
     try {
-      const saved = localStorage.getItem(TAB_KEY);
+      let saved = localStorage.getItem(TAB_KEY);
+      if (saved === "indonesia") saved = "local";
       if (TABS.some((tab) => tab.id === saved)) return saved;
     } catch {}
     return "all";
@@ -245,10 +414,10 @@
   }
 
   // Spotify can leave a request hanging when the connection drops.
-  function withTimeout(promise) {
+  function withTimeout(promise, ms = TIMEOUT_MS) {
     let timer;
     const timeout = new Promise((_, reject) => {
-      timer = setTimeout(() => reject(new Error("Timed out")), TIMEOUT_MS);
+      timer = setTimeout(() => reject(new Error("Timed out")), ms);
     });
     return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
   }
@@ -430,7 +599,8 @@
   }
 
   function saveSources() {
-    save(SOURCES_KEY, JSON.stringify(state.sources));
+    save(EDITS_KEY, JSON.stringify(state.edits));
+    state.sources = buildSources();
     saveCache();
     render();
   }
@@ -464,18 +634,20 @@
     }
     if (state.sources.some((s) => s.id === id)) return t("exists");
     state.cache[id] = entry;
-    state.sources.push({ id, tab, name });
+    state.edits.removed = state.edits.removed.filter((x) => x !== id);
+    if (!defaultSources(country()).some((s) => s.id === id)) state.edits.added.push({ id, tab, name });
     saveSources();
     return null;
   }
 
   function removeSource(id) {
-    state.sources = state.sources.filter((s) => s.id !== id);
+    state.edits.added = state.edits.added.filter((s) => s.id !== id);
+    if (defaultSources(country()).some((s) => s.id === id)) state.edits.removed.push(id);
     saveSources();
   }
 
   function resetSources() {
-    state.sources = DEFAULT_SOURCES.map((s) => ({ ...s }));
+    state.edits = { added: [], removed: [] };
     saveSources();
     state.nextTryAt = 0;
     load();
@@ -502,7 +674,7 @@
             removeSource(source.id);
             drawList();
           });
-          const label = TABS.find((tab) => tab.id === source.tab).label;
+          const label = tabLabel(TABS.find((tab) => tab.id === source.tab));
           item.append(el("span", "th-source-name", source.name), el("span", "th-source-tab", label), remove);
           return item;
         })
@@ -515,7 +687,7 @@
     input.setAttribute("aria-label", t("linkLabel"));
     select.setAttribute("aria-label", "Tab");
     for (const tab of TABS.filter((tab) => tab.id !== "all")) {
-      const option = el("option", "", tab.label);
+      const option = el("option", "", tabLabel(tab));
       option.value = tab.id;
       select.append(option);
     }
@@ -542,6 +714,23 @@
 
     // Spicetify closes the popup when a clicked button is no longer on the page.
     root.addEventListener("click", (event) => event.stopPropagation());
+    const countryRow = el("label", "th-language", t("country"));
+    const countrySelect = el("select");
+    const codes = ["ID", ...Object.keys(TOP_50)].sort((a, b) => countryName(a).localeCompare(countryName(b)));
+    const autoLabel = `${t("autoCountry")} (${countryName(state.detected)})`;
+    for (const [value, label] of [["auto", autoLabel], [GLOBAL, "Global"], ...codes.map((c) => [c, countryName(c)])]) {
+      const option = el("option", "", label);
+      option.value = value;
+      countrySelect.append(option);
+    }
+    countrySelect.value = state.countryChoice;
+    countrySelect.addEventListener("change", () => {
+      setCountry(countrySelect.value);
+      S.PopupModal.hide();
+      openSettings();
+    });
+    countryRow.append(countrySelect);
+
     const langRow = el("label", "th-language", t("language"));
     const lang = el("select");
     for (const [value, label] of [["en", "English"], ["id", "Indonesia"], ["auto", t("auto")]]) {
@@ -560,7 +749,7 @@
     langRow.append(lang);
 
     drawList();
-    root.append(list, form, message, reset, langRow);
+    root.append(list, form, message, reset, countryRow, langRow);
     return root;
   }
 
@@ -600,7 +789,7 @@
   function tabBar() {
     const bar = el("div", "th-tabs");
     for (const tab of TABS) {
-      const button = el("button", "th-tab", tab.label ?? t("all"));
+      const button = el("button", "th-tab", tabLabel(tab));
       button.type = "button";
       button.dataset.focus = `tab-${tab.id}`;
       button.setAttribute("aria-pressed", String(tab.id === state.tab));
@@ -700,6 +889,7 @@
   }
 
   function mount() {
+    if (!state.ready) return;
     if (S.Platform.History.location?.pathname !== "/") {
       row?.remove();
       return;
@@ -758,5 +948,8 @@
     }, 200);
   }).observe(document.body, { childList: true, subtree: true });
   S.Platform.History.listen?.(() => setTimeout(mount, 0));
-  mount();
+  detectCountry().then((code) => {
+    start(code);
+    mount();
+  });
 })();
