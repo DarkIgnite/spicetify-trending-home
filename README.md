@@ -18,7 +18,7 @@ Song trends come from playlists. They are not official Instagram or TikTok ranki
 - [x] Test reading playlists
 - [x] Basic song row and play button
 - [x] Ranking, tabs, and 6-hour cache
-- [ ] Refresh and settings
+- [x] Refresh and settings
 - [ ] Final testing
 - [ ] Add `preview.png`
 - [ ] Make the repo public and add the `spicetify-extensions` topic

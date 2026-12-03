@@ -11,11 +11,11 @@
   if (window.__trendingHomeLoaded) return;
   window.__trendingHomeLoaded = true;
 
-  const SOURCES = [
-    { id: "37i9dQZF1DWWhB4HOWKFQc", tab: "indonesia" }, // Lagi Viral
-    { id: "73V05DXMvOSX9c5ZyW4dIS", tab: "ig" }, // Lagu Instagram Reels
-    { id: "6t2oWKbBxpvgQPtn1crSwU", tab: "tiktok" }, // FYP Lagu Viral
-    { id: "5nIgRjJEDmJ2fkGZp9wWpq", tab: "indonesia" }, // Lagu Viral Trending
+  const DEFAULT_SOURCES = [
+    { id: "37i9dQZF1DWWhB4HOWKFQc", tab: "indonesia", name: "Lagi Viral" },
+    { id: "73V05DXMvOSX9c5ZyW4dIS", tab: "ig", name: "Lagu Instagram Reels 2026" },
+    { id: "6t2oWKbBxpvgQPtn1crSwU", tab: "tiktok", name: "FYP Lagu Viral" },
+    { id: "5nIgRjJEDmJ2fkGZp9wWpq", tab: "indonesia", name: "Lagu Viral Trending" },
   ];
   const TABS = [
     { id: "all", label: "Semua" },
@@ -33,16 +33,42 @@
   const DAY_MS = 24 * 60 * 60 * 1000;
   const CACHE_KEY = "trending-home:cache:v1";
   const TAB_KEY = "trending-home:tab";
+  const SOURCES_KEY = "trending-home:sources";
+  const REFRESH_ICON = '<path d="M20 12a8 8 0 1 1-2.3-5.7L20 8.5"/><path d="M20 3.5v5h-5"/>';
+  const SETTINGS_ICON = '<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="3"/><circle cx="8" cy="17" r="3"/>';
+  const MAX_SOURCES = 15;
+  const PLAYLIST_ID = /^[A-Za-z0-9]{22}$/;
 
-  const state = { cache: readCache(), tab: readTab(), songs: [], nextTryAt: 0, busy: false, failed: false };
+  const sources = readSources();
+  const state = { sources, cache: readCache(sources), tab: readTab(), songs: [], nextTryAt: 0, busy: false, failed: false };
   let row = null;
 
+  function readSources() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(SOURCES_KEY));
+      if (Array.isArray(saved)) {
+        const seen = new Set();
+        return saved
+          .filter((s) => {
+            const ok = PLAYLIST_ID.test(s?.id) && s.tab !== "all" && TABS.some((t) => t.id === s.tab) && !seen.has(s.id);
+            if (ok) seen.add(s.id);
+            return ok;
+          })
+          .slice(0, MAX_SOURCES)
+          .map((s) => ({ id: s.id, tab: s.tab, name: String(s.name || s.id) }));
+      }
+    } catch {
+      // Broken settings fall back to the defaults.
+    }
+    return DEFAULT_SOURCES.map((s) => ({ ...s }));
+  }
+
   // Cache shape: { [playlistId]: { at: number, songs: Song[] } }
-  function readCache() {
+  function readCache(sources) {
     const cache = {};
     try {
       const saved = JSON.parse(localStorage.getItem(CACHE_KEY)) ?? {};
-      for (const { id } of SOURCES) {
+      for (const { id } of sources) {
         const entry = saved[id];
         if (!Number.isFinite(entry?.at) || entry.at > Date.now() || !Array.isArray(entry.songs)) continue;
         const songs = entry.songs.filter((s) => s?.uri && s.title && s.key);
@@ -115,7 +141,7 @@
   function rank(tab) {
     const now = Date.now();
     const merged = new Map();
-    for (const source of SOURCES) {
+    for (const source of state.sources) {
       if (tab !== "all" && source.tab !== tab) continue;
       const counted = new Set();
       for (const song of state.cache[source.id]?.songs ?? []) {
@@ -133,40 +159,199 @@
     return Date.now() - (state.cache[id]?.at ?? 0) < CACHE_MS;
   }
 
-  async function load() {
-    if (state.busy || Date.now() < state.nextTryAt) return;
-    const stale = SOURCES.filter((s) => !isFresh(s.id));
-    if (!stale.length) return;
-    state.busy = true;
-    const results = await Promise.allSettled(
-      stale.map((s) => S.Platform.PlaylistAPI.getContents(`spotify:playlist:${s.id}`, { offset: 0, limit: PER_PLAYLIST }))
-    );
+  async function fetchSongs(id) {
+    const result = await S.Platform.PlaylistAPI.getContents(`spotify:playlist:${id}`, { offset: 0, limit: PER_PLAYLIST });
+    const songs = (result?.items ?? []).map(toSong).filter(Boolean);
+    if (!songs.length) throw new Error("No playable songs");
     const now = Date.now();
-    let failed = false;
-    results.forEach((result, i) => {
-      const { id } = stale[i];
-      const songs = (result.value?.items ?? []).map(toSong).filter(Boolean);
-      if (!songs.length) {
-        // Keep the old songs for this playlist and try again later.
-        failed = true;
-        console.warn(`[Trending Home] Could not read playlist ${id}`, result.reason);
-        return;
-      }
-      songs.sort((a, b) => score(b, now) - score(a, now));
-      state.cache[id] = { at: now, songs: songs.slice(0, KEEP_PER_PLAYLIST) };
-    });
+    songs.sort((a, b) => score(b, now) - score(a, now));
+    return { at: now, songs: songs.slice(0, KEEP_PER_PLAYLIST) };
+  }
+
+  function saveCache() {
+    for (const id of Object.keys(state.cache)) {
+      if (!state.sources.some((s) => s.id === id)) delete state.cache[id];
+    }
     save(CACHE_KEY, JSON.stringify(state.cache));
-    state.failed = failed;
-    state.nextTryAt = failed ? now + RETRY_MS : 0;
+  }
+
+  async function load(force = false) {
+    if (state.busy || (!force && Date.now() < state.nextTryAt)) return;
+    const wanted = state.sources.filter((s) => force || !isFresh(s.id));
+    if (!wanted.length) return;
+    state.busy = true;
+    render();
+    const results = await Promise.allSettled(wanted.map((s) => fetchSongs(s.id)));
+    let failures = 0;
+    results.forEach((result, i) => {
+      if (result.status === "fulfilled") {
+        state.cache[wanted[i].id] = result.value;
+      } else {
+        // Keep the old songs for this playlist and try again later.
+        failures++;
+        console.warn(`[Trending Home] Could not read playlist ${wanted[i].id}`, result.reason);
+      }
+    });
+    saveCache();
+    state.failed = failures > 0;
+    state.nextTryAt = failures ? Date.now() + RETRY_MS : 0;
     state.busy = false;
     render();
+    if (force) {
+      notify(failures ? `${failures} playlist gagal dimuat` : "Lagu trending sudah diperbarui", failures > 0);
+    }
+  }
+
+  function notify(message, isError = false) {
+    S.showNotification?.(message, isError);
+  }
+
+  function saveSources() {
+    save(SOURCES_KEY, JSON.stringify(state.sources));
+    saveCache();
+    render();
+  }
+
+  // Accepts a playlist link, URI, or plain ID.
+  function parsePlaylistId(text) {
+    const value = text.trim();
+    const match = value.match(/(?:open\.spotify\.com\/(?:[\w-]+\/)*playlist\/|^spotify:playlist:)([A-Za-z0-9]{22})(?![A-Za-z0-9])/);
+    if (match) return match[1];
+    return PLAYLIST_ID.test(value) ? value : null;
+  }
+
+  // Returns an error message, or null when the playlist was added.
+  async function addSource(text, tab) {
+    const id = parsePlaylistId(text);
+    if (!id) return "Link playlist tidak valid.";
+    if (state.sources.some((s) => s.id === id)) return "Playlist ini sudah ada.";
+    if (state.sources.length >= MAX_SOURCES) return `Maksimal ${MAX_SOURCES} playlist.`;
+    let entry;
+    let name = id;
+    try {
+      entry = await fetchSongs(id);
+    } catch (error) {
+      console.warn(`[Trending Home] Could not add playlist ${id}`, error);
+      return "Playlist tidak bisa dibaca atau kosong.";
+    }
+    try {
+      name = (await S.Platform.PlaylistAPI.getMetadata(`spotify:playlist:${id}`))?.name || id;
+    } catch {
+      // The ID is shown when the name is unavailable.
+    }
+    if (state.sources.some((s) => s.id === id)) return "Playlist ini sudah ada.";
+    state.cache[id] = entry;
+    state.sources.push({ id, tab, name });
+    saveSources();
+    return null;
+  }
+
+  function removeSource(id) {
+    state.sources = state.sources.filter((s) => s.id !== id);
+    saveSources();
+  }
+
+  function resetSources() {
+    state.sources = DEFAULT_SOURCES.map((s) => ({ ...s }));
+    saveSources();
+    state.nextTryAt = 0;
+    load();
+  }
+
+  function settingsContent() {
+    const root = el("div", "th-settings");
+    const list = el("ul", "th-sources");
+    const form = el("form", "th-form");
+    const input = el("input");
+    const select = el("select");
+    const submit = el("button", "th-tab", "Tambah");
+    const message = el("p", "th-message");
+    const reset = el("button", "th-tab", "Kembalikan ke awal");
+
+    function drawList() {
+      list.replaceChildren(
+        ...state.sources.map((source) => {
+          const item = el("li");
+          const remove = el("button", "th-tab", "Hapus");
+          remove.type = "button";
+          remove.setAttribute("aria-label", `Hapus ${source.name}`);
+          remove.addEventListener("click", () => {
+            removeSource(source.id);
+            drawList();
+          });
+          const label = TABS.find((t) => t.id === source.tab).label;
+          item.append(el("span", "th-source-name", source.name), el("span", "th-source-tab", label), remove);
+          return item;
+        })
+      );
+      if (!state.sources.length) list.append(el("li", "", "Belum ada playlist."));
+    }
+
+    input.type = "text";
+    input.placeholder = "Tempel link playlist Spotify";
+    input.setAttribute("aria-label", "Link playlist Spotify");
+    select.setAttribute("aria-label", "Tab");
+    for (const tab of TABS.filter((t) => t.id !== "all")) {
+      const option = el("option", "", tab.label);
+      option.value = tab.id;
+      select.append(option);
+    }
+    message.setAttribute("role", "status");
+    submit.type = "submit";
+    reset.type = "button";
+    form.append(input, select, submit);
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (submit.disabled) return;
+      submit.disabled = true;
+      message.textContent = "Mengecek playlist...";
+      const error = await addSource(input.value, select.value);
+      submit.disabled = false;
+      message.textContent = error ?? "Playlist ditambahkan.";
+      if (!error) input.value = "";
+      drawList();
+    });
+    reset.addEventListener("click", () => {
+      resetSources();
+      message.textContent = "Playlist dikembalikan ke awal.";
+      drawList();
+    });
+
+    // Spicetify closes the popup when a clicked button is no longer on the page.
+    root.addEventListener("click", (event) => event.stopPropagation());
+    drawList();
+    root.append(list, form, message, reset);
+    return root;
+  }
+
+  function openSettings() {
+    S.PopupModal.display({ title: "Playlist sumber", content: settingsContent(), isLarge: false });
+  }
+
+  function iconButton(name, icon, label, onClick) {
+    const button = el("button", "th-icon");
+    button.innerHTML = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">${icon}</svg>`;
+    button.type = "button";
+    button.title = label;
+    button.dataset.focus = name;
+    button.setAttribute("aria-label", label);
+    button.addEventListener("click", onClick);
+    return button;
+  }
+
+  function header() {
+    const node = el("div", "th-header");
+    const refresh = iconButton("refresh", REFRESH_ICON, "Muat ulang lagu", () => load(true));
+    refresh.setAttribute("aria-busy", String(state.busy));
+    node.append(el("h2", "th-heading", "🔥 Lagi Trending"), refresh, iconButton("settings", SETTINGS_ICON, "Atur playlist", openSettings));
+    return node;
   }
 
   function selectTab(id) {
     state.tab = id;
     save(TAB_KEY, id);
     render();
-    row.querySelector(".th-tab[aria-pressed=true]")?.focus();
+    row.querySelector(".th-list").scrollLeft = 0;
   }
 
   function tabBar() {
@@ -174,6 +359,7 @@
     for (const tab of TABS) {
       const button = el("button", "th-tab", tab.label);
       button.type = "button";
+      button.dataset.focus = `tab-${tab.id}`;
       button.setAttribute("aria-pressed", String(tab.id === state.tab));
       button.addEventListener("click", () => selectTab(tab.id));
       bar.append(button);
@@ -231,20 +417,32 @@
     return node;
   }
 
+  function emptyMessage() {
+    if (state.busy) return "Memuat lagu...";
+    const inTab = state.sources.some((s) => state.tab === "all" || s.tab === state.tab);
+    if (!inTab) return "Belum ada playlist untuk tab ini. Tambahkan lewat tombol pengaturan.";
+    return state.failed ? "Lagu trending belum bisa dimuat." : "Memuat lagu...";
+  }
+
   function render() {
     if (!row) {
       // A div, because Spicetify's home_config counts <section> elements.
       row = el("div");
       row.id = ROW_ID;
     }
+    // Keep the scroll position and keyboard focus when the row is redrawn.
+    const scroll = row.querySelector(".th-list")?.scrollLeft ?? 0;
+    const focus = row.contains(document.activeElement) ? document.activeElement.dataset.focus : null;
     state.songs = rank(state.tab);
     const list = el("div", "th-list");
     if (state.songs.length) {
       list.append(...state.songs.map(card));
     } else {
-      list.append(el("p", "th-message", state.failed ? "Lagu trending belum bisa dimuat." : "Memuat lagu..."));
+      list.append(el("p", "th-message", emptyMessage()));
     }
-    row.replaceChildren(el("h2", "th-heading", "🔥 Lagi Trending"), tabBar(), list);
+    row.replaceChildren(header(), tabBar(), list);
+    list.scrollLeft = scroll;
+    if (focus) row.querySelector(`[data-focus="${focus}"]`)?.focus();
   }
 
   function mount() {
@@ -263,9 +461,22 @@
   const style = el("style");
   style.textContent = `
 #${ROW_ID} { order: -1; grid-column: 1 / -1; min-width: 0; }
-#${ROW_ID} .th-heading { font-size: 1.5rem; font-weight: 700; margin-bottom: 8px; color: var(--spice-text); }
+#${ROW_ID} .th-header { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+#${ROW_ID} .th-heading { font-size: 1.5rem; font-weight: 700; margin: 0 auto 0 0; color: var(--spice-text); }
 #${ROW_ID} .th-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
-#${ROW_ID} .th-tab { padding: 6px 12px; border: 0; border-radius: 16px; background: rgba(var(--spice-rgb-selected-row), 0.15); color: var(--spice-text); font-size: 0.875rem; cursor: pointer; }
+#${ROW_ID} .th-icon { display: flex; align-items: center; justify-content: center; padding: 0; width: 32px; height: 32px; border: 0; border-radius: 50%; background: transparent; color: var(--spice-subtext); font-size: 18px; cursor: pointer; }
+#${ROW_ID} .th-icon:hover, #${ROW_ID} .th-icon:focus-visible { background: rgba(var(--spice-rgb-selected-row), 0.15); color: var(--spice-text); }
+#${ROW_ID} .th-icon[aria-busy="true"] { opacity: 0.4; }
+.th-settings { display: flex; flex-direction: column; align-items: flex-start; gap: 16px; }
+.th-settings .th-sources { list-style: none; margin: 0; padding: 0; width: 100%; }
+.th-settings li { display: flex; align-items: center; gap: 12px; padding: 6px 0; }
+.th-settings .th-source-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.th-settings .th-source-tab, .th-settings .th-message { color: var(--spice-subtext); font-size: 0.875rem; }
+.th-settings .th-message { margin: 0; min-height: 1.25em; }
+.th-settings .th-form { display: flex; gap: 8px; width: 100%; }
+.th-settings input, .th-settings select { padding: 8px; border: 0; border-radius: 4px; background: var(--spice-main); color: var(--spice-text); }
+.th-settings input { flex: 1; min-width: 0; }
+#${ROW_ID} .th-tab, .th-settings .th-tab { padding: 6px 12px; border: 0; border-radius: 16px; background: rgba(var(--spice-rgb-selected-row), 0.15); color: var(--spice-text); font-size: 0.875rem; cursor: pointer; }
 #${ROW_ID} .th-tab[aria-pressed="true"] { background: var(--spice-text); color: var(--spice-main); }
 #${ROW_ID} .th-list { display: flex; align-items: flex-start; overflow-x: auto; scrollbar-width: thin; }
 #${ROW_ID} .th-card { box-sizing: border-box; flex: 0 0 176px; min-width: 0; padding: 12px; border-radius: 6px; cursor: pointer; }
