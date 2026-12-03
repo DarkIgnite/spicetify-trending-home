@@ -1,31 +1,73 @@
 # Trending Home
 
-A Spicetify extension that adds a row of trending songs to the Spotify home page.
+A Spicetify extension that adds two rows of songs to your Spotify home page: what is trending now, and what fits your taste.
 
 ![Trending Home preview](preview.png)
 
 ## Features
 
-- Trending songs collected from public Spotify playlists
-- A Preference row based on the artists and songs you play most
-- Tabs for all songs, IG Reels, TikTok, and Indonesia
-- Play songs straight from the home page
-- Add or remove source playlists
-- Songs are saved for 6 hours, with a button to refresh sooner
+- **Trending Now:** popular songs from public Spotify playlists, with tabs for All, IG Reels, TikTok, and Indonesia.
+- **Preference:** songs picked from the artists and songs you play most.
+- **Play from home:** press play on a song, and the rest of the row follows.
+- **Your own playlists:** add or remove source playlists in settings, up to 15.
+- **Two languages:** English (default) and Indonesian.
 
-Available in English and Indonesian. English is the default. You can change the language in settings.
+## Install
 
-Songs rank higher when they were added recently, sit near the top of a playlist, or appear in several playlists. These are not official Instagram or TikTok rankings.
+### From Marketplace
 
-## Manual install
+1. Open Marketplace in Spotify and go to **Extensions**.
+2. Search for **Trending Home**. If it is not there, click **Load more** and search again.
+3. Click **Install**.
 
-1. Copy `trendingHome.js` to your Spicetify `Extensions` folder.
+### Manually
+
+1. Download `trendingHome.js` and put it in your Spicetify `Extensions` folder.
 2. Run:
 
 ```
 spicetify config extensions trendingHome.js
 spicetify apply
 ```
+
+Use only one of these methods.
+
+## Settings
+
+Use the two buttons to the right of **Trending Now**:
+
+- **Refresh:** gets the latest songs.
+- **Settings:** changes playlists and language.
+
+Songs are saved for 6 hours, so your home page loads quickly.
+
+## How songs are picked
+
+**Trending Now** moves a song up when it:
+
+- was added to a playlist recently
+- is near the top of a playlist
+- appears in several playlists
+
+These are not official Instagram or TikTok rankings.
+
+**Preference** shows songs in this order:
+
+1. Trending songs by artists you play often
+2. Songs similar to your favorites
+3. Your favorites, if there is still room
+
+If Spotify does not share your favorites, your Liked Songs are used instead.
+
+## Privacy
+
+Your taste data is saved on your computer. The extension only uses it to ask Spotify for songs and does not send it to any other server.
+
+## Troubleshooting
+
+- **The rows are missing:** restart Spotify, then run `spicetify apply`.
+- **The rows disappeared after a Spotify update:** [open an issue](https://github.com/DarkIgnite/spicetify-trending-home/issues).
+- **Preference is empty:** listen to more music, then press refresh.
 
 ## License
 

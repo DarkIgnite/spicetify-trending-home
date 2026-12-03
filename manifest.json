@@ -1,9 +1,9 @@
 {
   "name": "Trending Home",
-  "description": "Shows trending songs on your Spotify home page.",
+  "description": "Adds trending songs and picks based on your taste to your Spotify home page.",
   "preview": "preview.png",
   "main": "trendingHome.js",
   "readme": "README.md",
   "authors": [{ "name": "DarkIgnite", "url": "https://github.com/DarkIgnite" }],
-  "tags": ["home", "trending", "discovery"]
+  "tags": ["home", "trending", "recommendations"]
 }
