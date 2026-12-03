@@ -15,8 +15,8 @@ Song trends come from playlists. They are not official Instagram or TikTok ranki
 
 ## Checklist
 
-- [ ] Test reading playlists
-- [ ] Basic song row and play button
+- [x] Test reading playlists
+- [x] Basic song row and play button
 - [ ] Ranking, tabs, and 6-hour cache
 - [ ] Refresh and settings
 - [ ] Final testing

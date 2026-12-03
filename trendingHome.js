@@ -176,8 +176,8 @@
   style.textContent = `
 #${ROW_ID} { order: -1; grid-column: 1 / -1; min-width: 0; }
 #${ROW_ID} .th-heading { font-size: 1.5rem; font-weight: 700; margin-bottom: 8px; color: var(--spice-text); }
-#${ROW_ID} .th-list { display: flex; overflow-x: auto; scrollbar-width: thin; }
-#${ROW_ID} .th-card { flex: 0 0 176px; padding: 12px; border-radius: 6px; cursor: pointer; }
+#${ROW_ID} .th-list { display: flex; align-items: flex-start; overflow-x: auto; scrollbar-width: thin; }
+#${ROW_ID} .th-card { box-sizing: border-box; flex: 0 0 176px; min-width: 0; padding: 12px; border-radius: 6px; cursor: pointer; }
 #${ROW_ID} .th-card:hover, #${ROW_ID} .th-card:focus-visible { background: rgba(var(--spice-rgb-selected-row), 0.1); }
 #${ROW_ID} .th-cover { position: relative; aspect-ratio: 1; margin-bottom: 8px; border-radius: 6px; overflow: hidden; background: var(--spice-card); }
 #${ROW_ID} .th-cover img { width: 100%; height: 100%; object-fit: cover; }
