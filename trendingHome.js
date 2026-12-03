@@ -18,7 +18,7 @@
     { id: "5nIgRjJEDmJ2fkGZp9wWpq", tab: "indonesia", name: "Lagu Viral Trending" },
   ];
   const TABS = [
-    { id: "all", label: "Semua" },
+    { id: "all", label: null },
     { id: "ig", label: "IG Reels" },
     { id: "tiktok", label: "TikTok" },
     { id: "indonesia", label: "Indonesia" },
@@ -35,6 +35,83 @@
   const CACHE_KEY = "trending-home:cache:v1";
   const TAB_KEY = "trending-home:tab";
   const SOURCES_KEY = "trending-home:sources";
+  const LANG_KEY = "trending-home:language";
+  const TEXT = {
+    id: {
+      heading: "🔥 Lagi Trending",
+      all: "Semua",
+      playError: "Lagu tidak bisa diputar",
+      updated: "Lagu trending sudah diperbarui",
+      badLink: "Link playlist tidak valid.",
+      exists: "Playlist ini sudah ada.",
+      unreadable: "Playlist tidak bisa dibaca atau kosong.",
+      add: "Tambah",
+      reset: "Kembalikan ke awal",
+      remove: "Hapus",
+      noPlaylists: "Belum ada playlist.",
+      pasteLink: "Tempel link playlist Spotify",
+      linkLabel: "Link playlist Spotify",
+      checking: "Mengecek playlist...",
+      added: "Playlist ditambahkan.",
+      resetDone: "Playlist dikembalikan ke awal.",
+      sources: "Playlist sumber",
+      refresh: "Muat ulang lagu",
+      settings: "Atur playlist",
+      loading: "Memuat lagu...",
+      emptyTab: "Belum ada playlist untuk tab ini. Tambahkan lewat tombol pengaturan.",
+      loadError: "Lagu trending belum bisa dimuat.",
+      language: "Bahasa",
+      auto: "Ikuti Spotify",
+      play: "Putar",
+      failed: "playlist gagal dimuat",
+      max: "Maksimal playlist:",
+    },
+    en: {
+      heading: "🔥 Trending Now",
+      all: "All",
+      playError: "Could not play this song",
+      updated: "Trending songs updated",
+      badLink: "Invalid playlist link.",
+      exists: "This playlist is already in the list.",
+      unreadable: "The playlist is empty or could not be read.",
+      add: "Add",
+      reset: "Restore defaults",
+      remove: "Remove",
+      noPlaylists: "No playlists yet.",
+      pasteLink: "Paste a Spotify playlist link",
+      linkLabel: "Spotify playlist link",
+      checking: "Checking playlist...",
+      added: "Playlist added.",
+      resetDone: "Default playlists restored.",
+      sources: "Source playlists",
+      refresh: "Refresh songs",
+      settings: "Settings",
+      loading: "Loading songs...",
+      emptyTab: "No playlists for this tab yet. Add one in settings.",
+      loadError: "Could not load trending songs.",
+      language: "Language",
+      auto: "Follow Spotify",
+      play: "Play",
+      failed: "playlist(s) failed to load",
+      max: "Maximum playlists:",
+    },
+  };
+  let language = readLanguage();
+
+  // "auto" follows Spotify: Indonesian when Spotify is in Indonesian, otherwise English.
+  function readLanguage() {
+    try {
+      const saved = localStorage.getItem(LANG_KEY);
+      if (saved === "id" || saved === "en") return saved;
+    } catch {}
+    return "auto";
+  }
+
+  function t(key) {
+    const locale = language === "auto" ? (S.Locale?.getLocale?.() ?? "en") : language;
+    return TEXT[/^id(-|_|$)/i.test(locale) ? "id" : "en"][key];
+  }
+
   const REFRESH_ICON = '<path d="M20 12a8 8 0 1 1-2.3-5.7L20 8.5"/><path d="M20 3.5v5h-5"/>';
   const SETTINGS_ICON = '<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="3"/><circle cx="8" cy="17" r="3"/>';
   const MAX_SOURCES = 15;
@@ -51,7 +128,7 @@
         const seen = new Set();
         return saved
           .filter((s) => {
-            const ok = PLAYLIST_ID.test(s?.id) && s.tab !== "all" && TABS.some((t) => t.id === s.tab) && !seen.has(s.id);
+            const ok = PLAYLIST_ID.test(s?.id) && s.tab !== "all" && TABS.some((tab) => tab.id === s.tab) && !seen.has(s.id);
             if (ok) seen.add(s.id);
             return ok;
           })
@@ -84,7 +161,7 @@
   function readTab() {
     try {
       const saved = localStorage.getItem(TAB_KEY);
-      if (TABS.some((t) => t.id === saved)) return saved;
+      if (TABS.some((tab) => tab.id === saved)) return saved;
     } catch {}
     return "all";
   }
@@ -210,7 +287,7 @@
     state.busy = false;
     render();
     if (force) {
-      notify(failures ? `${failures} playlist gagal dimuat` : "Lagu trending sudah diperbarui", failures > 0);
+      notify(failures ? `${failures} ${t("failed")}` : t("updated"), failures > 0);
     }
   }
 
@@ -235,23 +312,23 @@
   // Returns an error message, or null when the playlist was added.
   async function addSource(text, tab) {
     const id = parsePlaylistId(text);
-    if (!id) return "Link playlist tidak valid.";
-    if (state.sources.some((s) => s.id === id)) return "Playlist ini sudah ada.";
-    if (state.sources.length >= MAX_SOURCES) return `Maksimal ${MAX_SOURCES} playlist.`;
+    if (!id) return t("badLink");
+    if (state.sources.some((s) => s.id === id)) return t("exists");
+    if (state.sources.length >= MAX_SOURCES) return `${t("max")} ${MAX_SOURCES}.`;
     let entry;
     let name = id;
     try {
       entry = await fetchSongs(id);
     } catch (error) {
       console.warn(`[Trending Home] Could not add playlist ${id}`, error);
-      return "Playlist tidak bisa dibaca atau kosong.";
+      return t("unreadable");
     }
     try {
       name = (await withTimeout(S.Platform.PlaylistAPI.getMetadata(`spotify:playlist:${id}`)))?.name || id;
     } catch {
       // The ID is shown when the name is unavailable.
     }
-    if (state.sources.some((s) => s.id === id)) return "Playlist ini sudah ada.";
+    if (state.sources.some((s) => s.id === id)) return t("exists");
     state.cache[id] = entry;
     state.sources.push({ id, tab, name });
     saveSources();
@@ -276,34 +353,34 @@
     const form = el("form", "th-form");
     const input = el("input");
     const select = el("select");
-    const submit = el("button", "th-tab", "Tambah");
+    const submit = el("button", "th-tab", t("add"));
     const message = el("p", "th-message");
-    const reset = el("button", "th-tab", "Kembalikan ke awal");
+    const reset = el("button", "th-tab", t("reset"));
 
     function drawList() {
       list.replaceChildren(
         ...state.sources.map((source) => {
           const item = el("li");
-          const remove = el("button", "th-tab", "Hapus");
+          const remove = el("button", "th-tab", t("remove"));
           remove.type = "button";
-          remove.setAttribute("aria-label", `Hapus ${source.name}`);
+          remove.setAttribute("aria-label", `${t("remove")} ${source.name}`);
           remove.addEventListener("click", () => {
             removeSource(source.id);
             drawList();
           });
-          const label = TABS.find((t) => t.id === source.tab).label;
+          const label = TABS.find((tab) => tab.id === source.tab).label;
           item.append(el("span", "th-source-name", source.name), el("span", "th-source-tab", label), remove);
           return item;
         })
       );
-      if (!state.sources.length) list.append(el("li", "", "Belum ada playlist."));
+      if (!state.sources.length) list.append(el("li", "", t("noPlaylists")));
     }
 
     input.type = "text";
-    input.placeholder = "Tempel link playlist Spotify";
-    input.setAttribute("aria-label", "Link playlist Spotify");
+    input.placeholder = t("pasteLink");
+    input.setAttribute("aria-label", t("linkLabel"));
     select.setAttribute("aria-label", "Tab");
-    for (const tab of TABS.filter((t) => t.id !== "all")) {
+    for (const tab of TABS.filter((tab) => tab.id !== "all")) {
       const option = el("option", "", tab.label);
       option.value = tab.id;
       select.append(option);
@@ -316,28 +393,45 @@
       event.preventDefault();
       if (submit.disabled) return;
       submit.disabled = true;
-      message.textContent = "Mengecek playlist...";
+      message.textContent = t("checking");
       const error = await addSource(input.value, select.value);
       submit.disabled = false;
-      message.textContent = error ?? "Playlist ditambahkan.";
+      message.textContent = error ?? t("added");
       if (!error) input.value = "";
       drawList();
     });
     reset.addEventListener("click", () => {
       resetSources();
-      message.textContent = "Playlist dikembalikan ke awal.";
+      message.textContent = t("resetDone");
       drawList();
     });
 
     // Spicetify closes the popup when a clicked button is no longer on the page.
     root.addEventListener("click", (event) => event.stopPropagation());
+    const langRow = el("label", "th-language", t("language"));
+    const lang = el("select");
+    for (const [value, label] of [["auto", t("auto")], ["id", "Indonesia"], ["en", "English"]]) {
+      const option = el("option", "", label);
+      option.value = value;
+      lang.append(option);
+    }
+    lang.value = language;
+    lang.addEventListener("change", () => {
+      language = lang.value;
+      save(LANG_KEY, language);
+      render();
+      S.PopupModal.hide();
+      openSettings();
+    });
+    langRow.append(lang);
+
     drawList();
-    root.append(list, form, message, reset);
+    root.append(list, form, message, reset, langRow);
     return root;
   }
 
   function openSettings() {
-    S.PopupModal.display({ title: "Playlist sumber", content: settingsContent(), isLarge: false });
+    S.PopupModal.display({ title: t("sources"), content: settingsContent(), isLarge: false });
   }
 
   function iconButton(name, icon, label, onClick) {
@@ -353,9 +447,9 @@
 
   function header() {
     const node = el("div", "th-header");
-    const refresh = iconButton("refresh", REFRESH_ICON, "Muat ulang lagu", () => load(true));
+    const refresh = iconButton("refresh", REFRESH_ICON, t("refresh"), () => load(true));
     refresh.setAttribute("aria-busy", String(state.busy));
-    node.append(el("h2", "th-heading", "🔥 Lagi Trending"), refresh, iconButton("settings", SETTINGS_ICON, "Atur playlist", openSettings));
+    node.append(el("h2", "th-heading", t("heading")), refresh, iconButton("settings", SETTINGS_ICON, t("settings"), openSettings));
     return node;
   }
 
@@ -369,7 +463,7 @@
   function tabBar() {
     const bar = el("div", "th-tabs");
     for (const tab of TABS) {
-      const button = el("button", "th-tab", tab.label);
+      const button = el("button", "th-tab", tab.label ?? t("all"));
       button.type = "button";
       button.dataset.focus = `tab-${tab.id}`;
       button.setAttribute("aria-pressed", String(tab.id === state.tab));
@@ -389,7 +483,7 @@
       );
     } catch (error) {
       console.warn("[Trending Home] Could not play the song", error);
-      S.showNotification?.("Lagu tidak bisa diputar", true);
+      S.showNotification?.(t("playError"), true);
     }
   }
 
@@ -414,7 +508,7 @@
     }
     const button = el("button", "th-play", "▶");
     button.type = "button";
-    button.setAttribute("aria-label", `Putar ${song.title}`);
+    button.setAttribute("aria-label", `${t("play")} ${song.title}`);
     button.addEventListener("click", (event) => {
       event.stopPropagation();
       play(index);
@@ -430,10 +524,10 @@
   }
 
   function emptyMessage() {
-    if (state.busy) return "Memuat lagu...";
+    if (state.busy) return t("loading");
     const inTab = state.sources.some((s) => state.tab === "all" || s.tab === state.tab);
-    if (!inTab) return "Belum ada playlist untuk tab ini. Tambahkan lewat tombol pengaturan.";
-    return state.failed ? "Lagu trending belum bisa dimuat." : "Memuat lagu...";
+    if (!inTab) return t("emptyTab");
+    return state.failed ? t("loadError") : t("loading");
   }
 
   function render() {
@@ -485,6 +579,7 @@
 .th-settings .th-source-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .th-settings .th-source-tab, .th-settings .th-message { color: var(--spice-subtext); font-size: 0.875rem; }
 .th-settings .th-message { margin: 0; min-height: 1.25em; }
+.th-settings .th-language { display: flex; align-items: center; gap: 12px; }
 .th-settings .th-form { display: flex; gap: 8px; width: 100%; }
 .th-settings input, .th-settings select { padding: 8px; border: 0; border-radius: 4px; background: var(--spice-main); color: var(--spice-text); }
 .th-settings input { flex: 1; min-width: 0; }
