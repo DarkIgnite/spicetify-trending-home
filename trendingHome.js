@@ -89,6 +89,7 @@
   const CACHE_KEY = "trending-home:cache:v2";
   const TASTE_KEY = "trending-home:taste:v1";
   const TAB_KEY = "trending-home:tab";
+  const HIDDEN_KEY = "trending-home:hide-trending";
   const COUNTRY_KEY = "trending-home:country";
   const LAST_COUNTRY_KEY = "trending-home:last-country";
   const EDITS_KEY = "trending-home:edits";
@@ -96,8 +97,10 @@
   const LANG_KEY = "trending-home:language";
   const TEXT = {
     id: {
-      heading: "🔥 Lagi Trending",
-      preference: "💚 Preference",
+      heading: "Lagi Trending",
+      preference: "Preference",
+      hideTrending: "Sembunyikan Trending",
+      showTrending: "Tampilkan Trending",
       noTaste: "Belum ada lagu yang cocok. Dengarkan lebih banyak lagu dulu.",
       all: "Semua",
       playError: "Lagu tidak bisa diputar",
@@ -129,8 +132,10 @@
       max: "Maksimal playlist:",
     },
     en: {
-      heading: "🔥 Trending Now",
-      preference: "💚 Preference",
+      heading: "Trending Now",
+      preference: "Preference",
+      hideTrending: "Hide Trending",
+      showTrending: "Show Trending",
       noTaste: "No matching songs yet. Listen to more music first.",
       all: "All",
       playError: "Could not play this song",
@@ -183,6 +188,8 @@
   }
 
   const PLAY_ICON = '<path d="M6 4.2v15.6c0 .6.6.9 1.1.6l13.4-7.8c.5-.3.5-.9 0-1.2L7.1 3.6c-.5-.3-1.1 0-1.1.6z"/>';
+  const EYE_ICON = '<path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>';
+  const EYE_OFF_ICON = `${EYE_ICON}<path d="M4 4l16 16"/>`;
   const REFRESH_ICON = '<path d="M20 12a8 8 0 1 1-2.3-5.7L20 8.5"/><path d="M20 3.5v5h-5"/>';
   const SETTINGS_ICON = '<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="3"/><circle cx="8" cy="17" r="3"/>';
   const MAX_SOURCES = 15;
@@ -198,6 +205,11 @@
     tab: readTab(),
     taste: readTaste(),
     tasteBusy: false,
+    hidden: readHidden(),
+    playRequest: 0,
+    luck: new Map(),
+    lastShown: new Set(),
+    shown: [],
     nextTasteTryAt: 0,
     nextTryAt: 0,
     busy: false,
@@ -330,6 +342,20 @@
       // A broken cache is ignored and replaced on the next load.
     }
     return cache;
+  }
+
+  function readHidden() {
+    try {
+      return localStorage.getItem(HIDDEN_KEY) === "1";
+    } catch {
+      return false;
+    }
+  }
+
+  function toggleTrending() {
+    state.hidden = !state.hidden;
+    save(HIDDEN_KEY, state.hidden ? "1" : "0");
+    render();
   }
 
   function readTab() {
@@ -486,6 +512,26 @@
     return { artists: [], tracks };
   }
 
+  function shuffle(list) {
+    const copy = [...list];
+    for (let i = copy.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [copy[i], copy[j]] = [copy[j], copy[i]];
+    }
+    return copy;
+  }
+
+  // Each song keeps its luck until the next refresh, so redraws do not reorder the row.
+  function luck(key) {
+    if (!state.luck.has(key)) state.luck.set(key, 0.2 + Math.random());
+    return state.luck.get(key);
+  }
+
+  function newPreference() {
+    state.lastShown = new Set(state.shown.map((s) => s.key));
+    state.luck.clear();
+  }
+
   async function loadTaste(force = false) {
     if (state.tasteBusy || (!force && Date.now() < state.nextTasteTryAt)) return;
     if (!force && Date.now() - (state.taste?.at ?? 0) < CACHE_MS) return;
@@ -495,7 +541,7 @@
       const { artists, tracks } = await fetchFavorites();
       const artistUris = [...new Set([...artists, ...tracks.flatMap((s) => s.artistUris.slice(0, 1))])];
       const results = await Promise.allSettled(
-        tracks.slice(0, 6).map((s) => query("internalLinkRecommenderTrack", { uri: s.uri, limit: 10 }))
+        shuffle(tracks).slice(0, 6).map((s) => query("internalLinkRecommenderTrack", { uri: s.uri, limit: 10 }))
       );
       const similar = results.flatMap((x) => (x.value?.data?.seoRecommendedTrack?.items ?? []).map(fromQuery).filter(Boolean));
       state.taste = { at: Date.now(), user: userName(), artists: artistUris, tracks, similar };
@@ -506,6 +552,7 @@
       state.nextTasteTryAt = Date.now() + RETRY_MS;
     }
     state.tasteBusy = false;
+    if (force) newPreference();
     render();
   }
 
@@ -533,11 +580,20 @@
       related.set(song.key, entry);
     }
 
-    const sorted = (map) => [...map.values()].sort((a, b) => b.total - a.total).map((e) => e.song);
+    const sorted = (map) => [...map.values()].sort((a, b) => b.total * luck(b.song.key) - a.total * luck(a.song.key)).map((e) => e.song);
     const songs = [];
     const used = new Set();
     const perArtist = new Map();
-    for (const song of [...sorted(trending).slice(0, 12), ...sorted(related), ...tracks]) {
+    const isNew = (song) => !state.lastShown.has(song.key);
+    const favorites = [...tracks].sort((a, b) => luck(b.key) - luck(a.key));
+    const pool = [
+      ...sorted(trending).filter(isNew).slice(0, 12),
+      ...sorted(related).filter(isNew),
+      ...favorites.filter(isNew),
+      // Songs from before the refresh only fill empty places.
+      ...[...sorted(trending), ...sorted(related), ...favorites].filter((song) => !isNew(song)),
+    ];
+    for (const song of pool) {
       const artist = song.artistUris[0];
       const count = perArtist.get(artist) ?? 0;
       if (used.has(song.key) || count >= 3) continue;
@@ -774,8 +830,19 @@
       load(true);
       loadTaste(true);
     });
-    refresh.setAttribute("aria-busy", String(state.busy));
-    node.append(el("h2", "th-heading", t("heading")), refresh, iconButton("settings", SETTINGS_ICON, t("settings"), openSettings));
+    refresh.setAttribute("aria-busy", String(state.busy || state.tasteBusy));
+    const toggle = iconButton(
+      "toggle",
+      state.hidden ? EYE_OFF_ICON : EYE_ICON,
+      t(state.hidden ? "showTrending" : "hideTrending"),
+      toggleTrending
+    );
+    node.append(
+      el("h2", "th-heading", t(state.hidden ? "preference" : "heading")),
+      refresh,
+      toggle,
+      iconButton("settings", SETTINGS_ICON, t("settings"), openSettings)
+    );
     return node;
   }
 
@@ -800,6 +867,7 @@
   }
 
   async function play(songs, index) {
+    state.playRequest++;
     const items = songs.map((s) => ({ type: "track", uri: s.uri, uid: null, provider: null }));
     try {
       await S.Platform.PlayerAPI.play(
@@ -813,12 +881,30 @@
     }
   }
 
+  // Plays the chosen song, then similar songs in a random order.
+  async function playSurprise(songs, index) {
+    const song = songs[index];
+    const request = ++state.playRequest;
+    let next = [];
+    try {
+      const result = await withTimeout(query("internalLinkRecommenderTrack", { uri: song.uri, limit: 10 }), 3000);
+      const similar = (result?.data?.seoRecommendedTrack?.items ?? []).map(fromQuery).filter(Boolean);
+      next = shuffle(similar).filter((s) => s.key !== song.key);
+    } catch (error) {
+      console.warn("[Trending Home] Could not find similar songs", error);
+    }
+    // A newer click wins.
+    if (request !== state.playRequest) return;
+    if (!next.length) next = shuffle((state.taste?.similar ?? []).filter((s) => s.key !== song.key)).slice(0, 10);
+    return play([song, ...next], 0);
+  }
+
   function openAlbum(song) {
     const id = song.albumUri.split(":")[2];
     if (id) S.Platform.History.push(`/album/${id}`);
   }
 
-  function card(song, index, songs) {
+  function card(song, index, songs, onPlay) {
     const node = el("div", "th-card");
     node.tabIndex = 0;
     node.setAttribute("role", "link");
@@ -838,7 +924,7 @@
     button.setAttribute("aria-label", `${t("play")} ${song.title}`);
     button.addEventListener("click", (event) => {
       event.stopPropagation();
-      play(songs, index);
+      onPlay(songs, index);
     });
     cover.append(button);
 
@@ -850,9 +936,10 @@
     return node;
   }
 
-  function songList(songs, message) {
+  function songList(name, songs, message, onPlay) {
     const list = el("div", "th-list");
-    if (songs.length) list.append(...songs.map(card));
+    list.dataset.list = name;
+    if (songs.length) list.append(...songs.map((song, i) => card(song, i, songs, onPlay)));
     else list.append(el("p", "th-message", message));
     return list;
   }
@@ -871,19 +958,22 @@
       row.id = ROW_ID;
     }
     // Keep the scroll position and keyboard focus when the row is redrawn.
-    const scroll = [...row.querySelectorAll(".th-list")].map((node) => node.scrollLeft);
+    const scroll = Object.fromEntries([...row.querySelectorAll(".th-list")].map((node) => [node.dataset.list, node.scrollLeft]));
     const focus = row.contains(document.activeElement) ? document.activeElement.dataset.focus : null;
-    const preferred = rankPreference();
+    state.shown = rankPreference();
     const preferenceMessage = state.tasteBusy || state.busy ? t("loading") : t("noTaste");
-    row.replaceChildren(
-      header(),
-      tabBar(),
-      songList(rank(state.tab), emptyMessage()),
-      el("h2", "th-heading th-second", t("preference")),
-      songList(preferred, preferenceMessage)
-    );
-    row.querySelectorAll(".th-list").forEach((node, i) => {
-      node.scrollLeft = scroll[i] ?? 0;
+    const parts = [header()];
+    if (!state.hidden) {
+      parts.push(
+        tabBar(),
+        songList("trending", rank(state.tab), emptyMessage(), play),
+        el("h2", "th-heading th-second", t("preference"))
+      );
+    }
+    parts.push(songList("preference", state.shown, preferenceMessage, playSurprise));
+    row.replaceChildren(...parts);
+    row.querySelectorAll(".th-list").forEach((node) => {
+      node.scrollLeft = scroll[node.dataset.list] ?? 0;
     });
     if (focus) row.querySelector(`[data-focus="${focus}"]`)?.focus();
   }

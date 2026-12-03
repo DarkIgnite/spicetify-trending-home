@@ -9,7 +9,7 @@ A Spicetify extension that adds two rows of songs to your Spotify home page: wha
 - **Trending Now:** popular songs from public Spotify playlists, with tabs for All, IG Reels, TikTok, and your country.
 - **Preference:** songs picked from the artists and songs you play most.
 - **Follows your country:** trending songs match the country of your Spotify account. You can pick another country in settings.
-- **Play from home:** press play on a song, and the rest of the row follows.
+- **Play from home:** press play on any song. Trending Now continues with the rest of the row. Preference continues with surprise songs similar to the one you picked.
 - **Your own playlists:** add or remove source playlists in settings, up to 15.
 - **Two languages:** English (default) and Indonesian.
 
@@ -35,9 +35,10 @@ Use only one of these methods.
 
 ## Settings
 
-Use the two buttons to the right of **Trending Now**:
+Use the three buttons at the top right:
 
-- **Refresh:** gets the latest songs.
+- **Refresh:** gets the latest songs and new Preference picks.
+- **Hide or show Trending:** keeps only Preference on your home page.
 - **Settings:** changes playlists, country, and language.
 
 Songs are saved for 6 hours, so your home page loads quickly.
@@ -54,7 +55,7 @@ These are not official Instagram or TikTok rankings.
 
 Indonesia uses its own viral playlists. 41 other countries use Spotify's Top 50 for that country, plus international IG Reels and TikTok playlists. Anywhere else uses global playlists.
 
-**Preference** shows songs in this order:
+**Preference** changes with every refresh. It picks songs in this order:
 
 1. Trending songs by artists you play often
 2. Songs similar to your favorites
