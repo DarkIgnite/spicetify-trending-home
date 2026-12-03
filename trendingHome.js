@@ -32,13 +32,16 @@
   const RETRY_MS = 5 * 60 * 1000;
   const TIMEOUT_MS = 15 * 1000;
   const DAY_MS = 24 * 60 * 60 * 1000;
-  const CACHE_KEY = "trending-home:cache:v1";
+  const CACHE_KEY = "trending-home:cache:v2";
+  const TASTE_KEY = "trending-home:taste:v1";
   const TAB_KEY = "trending-home:tab";
   const SOURCES_KEY = "trending-home:sources";
   const LANG_KEY = "trending-home:language";
   const TEXT = {
     id: {
       heading: "🔥 Lagi Trending",
+      preference: "💚 Preference",
+      noTaste: "Belum ada lagu yang cocok. Dengarkan lebih banyak lagu dulu.",
       all: "Semua",
       playError: "Lagu tidak bisa diputar",
       updated: "Lagu trending sudah diperbarui",
@@ -68,6 +71,8 @@
     },
     en: {
       heading: "🔥 Trending Now",
+      preference: "💚 Preference",
+      noTaste: "No matching songs yet. Listen to more music first.",
       all: "All",
       playError: "Could not play this song",
       updated: "Trending songs updated",
@@ -119,7 +124,7 @@
   const PLAYLIST_ID = /^[A-Za-z0-9]{22}$/;
 
   const sources = readSources();
-  const state = { sources, cache: readCache(sources), tab: readTab(), songs: [], nextTryAt: 0, busy: false, failed: false };
+  const state = { sources, cache: readCache(sources), tab: readTab(), taste: readTaste(), tasteBusy: false, nextTasteTryAt: 0, nextTryAt: 0, busy: false, failed: false };
   let row = null;
 
   function readSources() {
@@ -150,7 +155,7 @@
       for (const { id } of sources) {
         const entry = saved[id];
         if (!Number.isFinite(entry?.at) || entry.at > Date.now() || !Array.isArray(entry.songs)) continue;
-        const songs = entry.songs.filter((s) => s?.uri && s.title && s.key);
+        const songs = entry.songs.filter((s) => s?.uri && s.title && s.key && Array.isArray(s.artistUris));
         if (songs.length) cache[id] = { at: entry.at, songs };
       }
     } catch {
@@ -203,6 +208,7 @@
       key: songKey(track.name, artists[0] ?? ""),
       title: track.name,
       artist: artists.join(", "),
+      artistUris: (track.artists ?? []).map((a) => a.uri),
       albumUri: track.album?.uri ?? "",
       image: imageUrl(track),
       addedAt: new Date(track.addedAt ?? 0).getTime() || 0,
@@ -245,6 +251,133 @@
       timer = setTimeout(() => reject(new Error("Timed out")), TIMEOUT_MS);
     });
     return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+  }
+
+  // Spotify loads some queries only on certain pages, so the hash is a backup.
+  const QUERY_HASHES = {
+    userTopContent: "61b7353d3625780022dbc63d459eb64cd609e7e5e2a820f9160d65030efe2e15",
+    internalLinkRecommenderTrack: "642923b2e705fceb9984697c1620fecd42615fd8b116b8a9faf2786b389d3e4a",
+  };
+
+  function query(name, variables) {
+    const definition = S.GraphQL.Definitions?.[name] ?? { name, operation: "query", sha256Hash: QUERY_HASHES[name], value: null };
+    return withTimeout(S.GraphQL.Request(definition, variables));
+  }
+
+  function userName() {
+    return S.Platform.username ?? S.Platform.initialUser?.username ?? "";
+  }
+
+  function readTaste() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(TASTE_KEY));
+      const songsOk = (list) => Array.isArray(list) && list.every((s) => s?.uri && s.title && s.key && Array.isArray(s.artistUris));
+      const ok = Number.isFinite(saved?.at) && saved.at <= Date.now() && Array.isArray(saved.artists);
+      if (ok && saved.user === userName() && songsOk(saved.tracks) && songsOk(saved.similar)) return saved;
+    } catch {}
+    return null;
+  }
+
+  // Converts a song from a Spotify query into the same shape as playlist songs.
+  function fromQuery(item) {
+    const track = item?.data ?? item;
+    if (!track?.uri?.startsWith("spotify:track:") || !track.name || track.playability?.playable === false) return null;
+    const artists = track.artists?.items ?? [];
+    const covers = track.albumOfTrack?.coverArt?.sources ?? [];
+    return {
+      uri: track.uri,
+      key: songKey(track.name, artists[0]?.profile?.name ?? ""),
+      title: track.name,
+      artist: artists.map((a) => a.profile?.name).filter(Boolean).join(", "),
+      artistUris: artists.map((a) => a.uri),
+      albumUri: track.albumOfTrack?.uri ?? "",
+      image: (covers.find((c) => c.height === 300) ?? covers[0])?.url ?? "",
+    };
+  }
+
+  async function fetchFavorites() {
+    try {
+      const input = { offset: 0, limit: 30, sortBy: "AFFINITY", timeRange: "SHORT_TERM" };
+      const result = await query("userTopContent", {
+        includeTopArtists: true,
+        topArtistsInput: input,
+        includeTopTracks: true,
+        topTracksInput: input,
+      });
+      const profile = result?.data?.me?.profile;
+      const artists = (profile?.topArtists?.items ?? []).map((i) => i?.data?.uri).filter(Boolean);
+      const tracks = (profile?.topTracks?.items ?? []).map(fromQuery).filter(Boolean);
+      if (artists.length || tracks.length) return { artists, tracks };
+    } catch (error) {
+      console.warn("[Trending Home] Could not read top songs", error);
+    }
+    // Backup: newest liked songs.
+    const liked = await withTimeout(S.Platform.LibraryAPI.getTracks({ offset: 0, limit: 100 }));
+    const tracks = (liked?.items ?? []).map(toSong).filter(Boolean);
+    return { artists: [], tracks };
+  }
+
+  async function loadTaste(force = false) {
+    if (state.tasteBusy || (!force && Date.now() < state.nextTasteTryAt)) return;
+    if (!force && Date.now() - (state.taste?.at ?? 0) < CACHE_MS) return;
+    state.tasteBusy = true;
+    render();
+    try {
+      const { artists, tracks } = await fetchFavorites();
+      const artistUris = [...new Set([...artists, ...tracks.flatMap((s) => s.artistUris.slice(0, 1))])];
+      const results = await Promise.allSettled(
+        tracks.slice(0, 6).map((s) => query("internalLinkRecommenderTrack", { uri: s.uri, limit: 10 }))
+      );
+      const similar = results.flatMap((x) => (x.value?.data?.seoRecommendedTrack?.items ?? []).map(fromQuery).filter(Boolean));
+      state.taste = { at: Date.now(), user: userName(), artists: artistUris, tracks, similar };
+      save(TASTE_KEY, JSON.stringify(state.taste));
+      state.nextTasteTryAt = 0;
+    } catch (error) {
+      console.warn("[Trending Home] Could not read your taste", error);
+      state.nextTasteTryAt = Date.now() + RETRY_MS;
+    }
+    state.tasteBusy = false;
+    render();
+  }
+
+  // Trending songs by favorite artists, then similar songs, then favorites.
+  function rankPreference() {
+    if (!state.taste) return [];
+    const { artists, tracks, similar } = state.taste;
+    const weight = new Map(artists.map((uri, i) => [uri, 1 - i / artists.length]));
+    const now = Date.now();
+
+    const trending = new Map();
+    for (const source of state.sources) {
+      for (const song of state.cache[source.id]?.songs ?? []) {
+        const match = Math.max(0, ...song.artistUris.map((uri) => weight.get(uri) ?? 0));
+        if (!match) continue;
+        const entry = trending.get(song.key) ?? { song, total: 0 };
+        entry.total += match + score(song, now);
+        trending.set(song.key, entry);
+      }
+    }
+    const related = new Map();
+    for (const song of similar) {
+      const entry = related.get(song.key) ?? { song, total: 0 };
+      entry.total++;
+      related.set(song.key, entry);
+    }
+
+    const sorted = (map) => [...map.values()].sort((a, b) => b.total - a.total).map((e) => e.song);
+    const songs = [];
+    const used = new Set();
+    const perArtist = new Map();
+    for (const song of [...sorted(trending).slice(0, 12), ...sorted(related), ...tracks]) {
+      const artist = song.artistUris[0];
+      const count = perArtist.get(artist) ?? 0;
+      if (used.has(song.key) || count >= 3) continue;
+      used.add(song.key);
+      perArtist.set(artist, count + 1);
+      songs.push(song);
+      if (songs.length === MAX_SONGS) break;
+    }
+    return songs;
   }
 
   async function fetchSongs(id) {
@@ -448,7 +581,10 @@
 
   function header() {
     const node = el("div", "th-header");
-    const refresh = iconButton("refresh", REFRESH_ICON, t("refresh"), () => load(true));
+    const refresh = iconButton("refresh", REFRESH_ICON, t("refresh"), () => {
+      load(true);
+      loadTaste(true);
+    });
     refresh.setAttribute("aria-busy", String(state.busy));
     node.append(el("h2", "th-heading", t("heading")), refresh, iconButton("settings", SETTINGS_ICON, t("settings"), openSettings));
     return node;
@@ -474,8 +610,8 @@
     return bar;
   }
 
-  async function play(index) {
-    const items = state.songs.map((s) => ({ type: "track", uri: s.uri, uid: null, provider: null }));
+  async function play(songs, index) {
+    const items = songs.map((s) => ({ type: "track", uri: s.uri, uid: null, provider: null }));
     try {
       await S.Platform.PlayerAPI.play(
         { uri: "spotify:internal:trending-home", pages: [{ items }] },
@@ -493,7 +629,7 @@
     if (id) S.Platform.History.push(`/album/${id}`);
   }
 
-  function card(song, index) {
+  function card(song, index, songs) {
     const node = el("div", "th-card");
     node.tabIndex = 0;
     node.setAttribute("role", "link");
@@ -513,7 +649,7 @@
     button.setAttribute("aria-label", `${t("play")} ${song.title}`);
     button.addEventListener("click", (event) => {
       event.stopPropagation();
-      play(index);
+      play(songs, index);
     });
     cover.append(button);
 
@@ -523,6 +659,13 @@
       if (event.key === "Enter" && event.target === node) openAlbum(song);
     });
     return node;
+  }
+
+  function songList(songs, message) {
+    const list = el("div", "th-list");
+    if (songs.length) list.append(...songs.map(card));
+    else list.append(el("p", "th-message", message));
+    return list;
   }
 
   function emptyMessage() {
@@ -539,17 +682,20 @@
       row.id = ROW_ID;
     }
     // Keep the scroll position and keyboard focus when the row is redrawn.
-    const scroll = row.querySelector(".th-list")?.scrollLeft ?? 0;
+    const scroll = [...row.querySelectorAll(".th-list")].map((node) => node.scrollLeft);
     const focus = row.contains(document.activeElement) ? document.activeElement.dataset.focus : null;
-    state.songs = rank(state.tab);
-    const list = el("div", "th-list");
-    if (state.songs.length) {
-      list.append(...state.songs.map(card));
-    } else {
-      list.append(el("p", "th-message", emptyMessage()));
-    }
-    row.replaceChildren(header(), tabBar(), list);
-    list.scrollLeft = scroll;
+    const preferred = rankPreference();
+    const preferenceMessage = state.tasteBusy || state.busy ? t("loading") : t("noTaste");
+    row.replaceChildren(
+      header(),
+      tabBar(),
+      songList(rank(state.tab), emptyMessage()),
+      el("h2", "th-heading th-second", t("preference")),
+      songList(preferred, preferenceMessage)
+    );
+    row.querySelectorAll(".th-list").forEach((node, i) => {
+      node.scrollLeft = scroll[i] ?? 0;
+    });
     if (focus) row.querySelector(`[data-focus="${focus}"]`)?.focus();
   }
 
@@ -564,6 +710,7 @@
     // Added last so React's own elements stay in place; CSS moves it to the top.
     if (row.parentElement !== home) home.append(row);
     load();
+    loadTaste();
   }
 
   const style = el("style");
@@ -571,6 +718,7 @@
 #${ROW_ID} { order: -1; grid-column: 1 / -1; min-width: 0; }
 #${ROW_ID} .th-header { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
 #${ROW_ID} .th-heading { font-size: 1.5rem; font-weight: 700; margin: 0 auto 0 0; color: var(--spice-text); }
+#${ROW_ID} .th-second { margin: 24px 0 8px; }
 #${ROW_ID} .th-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
 #${ROW_ID} .th-icon { display: flex; align-items: center; justify-content: center; padding: 0; width: 32px; height: 32px; border: 0; border-radius: 50%; background: transparent; color: var(--spice-subtext); font-size: 18px; cursor: pointer; }
 #${ROW_ID} .th-icon:hover, #${ROW_ID} .th-icon:focus-visible { background: rgba(var(--spice-rgb-selected-row), 0.15); color: var(--spice-text); }

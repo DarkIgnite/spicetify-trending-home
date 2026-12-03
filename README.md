@@ -7,6 +7,7 @@ A Spicetify extension that adds a row of trending songs to the Spotify home page
 ## Features
 
 - Trending songs collected from public Spotify playlists
+- A Preference row based on the artists and songs you play most
 - Tabs for all songs, IG Reels, TikTok, and Indonesia
 - Play songs straight from the home page
 - Add or remove source playlists
