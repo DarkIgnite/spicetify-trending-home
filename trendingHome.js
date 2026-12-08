@@ -220,6 +220,7 @@
     playingBusy: false,
     playingRequest: 0,
     similarCache: new Map(),
+    artistCache: new Map(),
     luck: new Map(),
     lastShown: new Set(),
     shown: [],
@@ -465,6 +466,7 @@
   const QUERY_HASHES = {
     userTopContent: "61b7353d3625780022dbc63d459eb64cd609e7e5e2a820f9160d65030efe2e15",
     internalLinkRecommenderTrack: "642923b2e705fceb9984697c1620fecd42615fd8b116b8a9faf2786b389d3e4a",
+    queryArtistOverview: "1ac33ddab5d39a3a9c27802774e6d78b9405cc188c6f75aed007df2a32737c72",
   };
 
   function query(name, variables) {
@@ -905,42 +907,79 @@
     return songs;
   }
 
-  // Songs like the one playing now. Popular songs first: by play count when
-  // Spotify gives one, songs that are trending now, then Spotify's own order.
+  async function fetchArtist(uri) {
+    if (state.artistCache.has(uri)) return state.artistCache.get(uri);
+    const result = await query("queryArtistOverview", { uri, locale: "", includePrerelease: false });
+    const artist = result?.data?.artistUnion;
+    const value = {
+      related: (artist?.relatedContent?.relatedArtists?.items ?? []).map((a) => a?.uri).filter(Boolean),
+      top: (artist?.discography?.topTracks?.items ?? []).map((i) => fromQuery(i?.track)).filter(Boolean),
+    };
+    state.artistCache.set(uri, value);
+    if (state.artistCache.size > 60) state.artistCache.delete(state.artistCache.keys().next().value);
+    return value;
+  }
+
+  // Songs like the one playing now: popular songs by related artists, which keeps
+  // the genre, mixed with Spotify's similar songs. Play counts break ties.
+  async function findPlayingSongs(uri, artistUri) {
+    const pool = new Map();
+    const add = (song, points) => {
+      const entry = pool.get(song.key) ?? { song, points: 0 };
+      entry.points += points;
+      pool.set(song.key, entry);
+    };
+    const [similar, main] = await Promise.all([
+      fetchSimilar(uri, 30).catch(() => []),
+      artistUri ? fetchArtist(artistUri).catch(() => null) : null,
+    ]);
+    similar.forEach((song, i) => add(song, 0.8 * (1 - i / similar.length)));
+    const related = main?.related.slice(0, 8) ?? [];
+    const artists = await Promise.all(related.map((a) => fetchArtist(a).catch(() => null)));
+    artists.forEach((artist, j) => {
+      artist?.top.slice(0, 3).forEach((song, i) => add(song, 1 - j / related.length - 0.1 * i));
+    });
+    main?.top.slice(0, 4).forEach((song, i) => add(song, 0.6 - 0.1 * i));
+
+    const trending = new Set();
+    for (const source of state.sources) for (const song of state.cache[source.id]?.songs ?? []) trending.add(song.key);
+    const entries = [...pool.values()];
+    const maxPlays = Math.log10(Math.max(10, ...entries.map((e) => e.song.plays ?? 0)));
+    const score = (e) => e.points + 0.6 * (Math.log10((e.song.plays ?? 0) + 10) / maxPlays) + (trending.has(e.song.key) ? 0.3 : 0);
+    return entries.sort((a, b) => score(b) - score(a)).map((e) => e.song);
+  }
+
   async function updatePlaying() {
     const item = S.Player?.data?.item;
     const uri = item?.uri;
     if (!uri?.startsWith("spotify:track:")) return;
     if (uri === state.nowPlaying?.uri) return;
     const request = ++state.playingRequest;
+    const artists = item.artists ?? [];
     state.nowPlaying = {
       uri,
       title: item.name ?? item.metadata?.title ?? "",
-      artist: item.artists?.map((a) => a.name).join(", ") || item.metadata?.artist_name || "",
+      artist: artists.map((a) => a.name).join(", ") || item.metadata?.artist_name || "",
     };
+    const artistUri = artists[0]?.uri ?? item.metadata?.artist_uri ?? "";
     state.playingBusy = true;
     render();
     let songs = [];
     try {
-      songs = await fetchSimilar(uri, 20);
-      // Widen the pool with the closest match when Spotify returns only a few.
-      if (songs.length && songs.length < 15) songs = [...songs, ...(await fetchSimilar(songs[0].uri, 20).catch(() => []))];
+      songs = await findPlayingSongs(uri, artistUri);
     } catch (error) {
       console.warn("[Trending Home] Could not find songs like the one playing", error);
     }
     if (request !== state.playingRequest) return;
-    const trending = new Set();
-    for (const source of state.sources) for (const song of state.cache[source.id]?.songs ?? []) trending.add(song.key);
     const playingKey = songKey(state.nowPlaying.title, state.nowPlaying.artist.split(", ")[0] ?? "");
-    const seen = new Set([playingKey]);
-    const order = new Map();
-    songs.forEach((song, i) => {
-      if (seen.has(song.key) || song.uri === uri) return;
-      seen.add(song.key);
-      order.set(song, i);
-    });
-    state.playingSongs = [...order.keys()]
-      .sort((a, b) => b.plays - a.plays || trending.has(b.key) - trending.has(a.key) || order.get(a) - order.get(b))
+    const perArtist = new Map();
+    state.playingSongs = songs
+      .filter((song) => song.uri !== uri && song.key !== playingKey)
+      .filter((song) => {
+        const count = perArtist.get(song.artistUris[0]) ?? 0;
+        perArtist.set(song.artistUris[0], count + 1);
+        return count < 3;
+      })
       .slice(0, MAX_SONGS);
     state.playingBusy = false;
     render();
@@ -1062,6 +1101,7 @@
     if (row.parentElement !== home) home.append(row);
     load();
     loadTaste();
+    updatePlaying();
   }
 
   const style = el("style");
