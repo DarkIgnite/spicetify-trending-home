@@ -89,7 +89,9 @@
   const CACHE_KEY = "trending-home:cache:v2";
   const TASTE_KEY = "trending-home:taste:v1";
   const TAB_KEY = "trending-home:tab";
-  const HIDDEN_KEY = "trending-home:hide-trending";
+  const OLD_HIDDEN_KEY = "trending-home:hide-trending";
+  const HIDDEN_KEY = "trending-home:hidden-sections";
+  const SECTIONS = ["trending", "preference", "playing"];
   const COUNTRY_KEY = "trending-home:country";
   const LAST_COUNTRY_KEY = "trending-home:last-country";
   const EDITS_KEY = "trending-home:edits";
@@ -103,8 +105,10 @@
       basedOn: "Mirip dengan",
       playSomething: "Putar lagu untuk melihat lagu populer yang mirip.",
       noSimilar: "Belum ada lagu mirip untuk lagu ini.",
-      hideTrending: "Sembunyikan Trending",
-      showTrending: "Tampilkan Trending",
+      hide: "Sembunyikan",
+      sections: "Section",
+      allHidden: "Semua section disembunyikan.",
+      showAll: "Tampilkan semua",
       noTaste: "Belum ada lagu yang cocok. Dengarkan lebih banyak lagu dulu.",
       all: "Semua",
       playError: "Lagu tidak bisa diputar",
@@ -142,8 +146,10 @@
       basedOn: "Similar to",
       playSomething: "Play a song to see popular songs like it.",
       noSimilar: "No similar songs for this one yet.",
-      hideTrending: "Hide Trending",
-      showTrending: "Show Trending",
+      hide: "Hide",
+      sections: "Sections",
+      allHidden: "All sections are hidden.",
+      showAll: "Show all",
       noTaste: "No matching songs yet. Listen to more music first.",
       all: "All",
       playError: "Could not play this song",
@@ -197,7 +203,7 @@
 
   const PLAY_ICON = '<path d="M6 4.2v15.6c0 .6.6.9 1.1.6l13.4-7.8c.5-.3.5-.9 0-1.2L7.1 3.6c-.5-.3-1.1 0-1.1.6z"/>';
   const EYE_ICON = '<path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>';
-  const EYE_OFF_ICON = `${EYE_ICON}<path d="M4 4l16 16"/>`;
+
   const REFRESH_ICON = '<path d="M20 12a8 8 0 1 1-2.3-5.7L20 8.5"/><path d="M20 3.5v5h-5"/>';
   const SETTINGS_ICON = '<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="3"/><circle cx="8" cy="17" r="3"/>';
   const MAX_SOURCES = 15;
@@ -358,18 +364,26 @@
     return cache;
   }
 
+  // Names of the hidden sections.
   function readHidden() {
     try {
-      return localStorage.getItem(HIDDEN_KEY) === "1";
-    } catch {
-      return false;
-    }
+      const saved = JSON.parse(localStorage.getItem(HIDDEN_KEY));
+      if (Array.isArray(saved)) return new Set(saved.filter((id) => SECTIONS.includes(id)));
+      // Older versions could hide only Trending Now.
+      if (localStorage.getItem(OLD_HIDDEN_KEY) === "1") return new Set(["trending"]);
+    } catch {}
+    return new Set();
   }
 
-  function toggleTrending() {
-    state.hidden = !state.hidden;
-    save(HIDDEN_KEY, state.hidden ? "1" : "0");
+  function setHidden(id, hide) {
+    if (hide) state.hidden.add(id);
+    else state.hidden.delete(id);
+    save(HIDDEN_KEY, JSON.stringify([...state.hidden]));
     render();
+  }
+
+  function sectionTitle(id) {
+    return t({ trending: "heading", preference: "preference", playing: "playing" }[id]);
   }
 
   function readTab() {
@@ -786,6 +800,18 @@
 
     // Spicetify closes the popup when a clicked button is no longer on the page.
     root.addEventListener("click", (event) => event.stopPropagation());
+    const sectionsRow = el("fieldset", "th-sections");
+    sectionsRow.append(el("legend", "", t("sections")));
+    for (const id of SECTIONS) {
+      const label = el("label", "th-language");
+      const box = el("input");
+      box.type = "checkbox";
+      box.checked = !state.hidden.has(id);
+      box.addEventListener("change", () => setHidden(id, !box.checked));
+      label.append(box, document.createTextNode(sectionTitle(id)));
+      sectionsRow.append(label);
+    }
+
     const countryRow = el("label", "th-language", t("country"));
     const countrySelect = el("select");
     const codes = ["ID", ...Object.keys(TOP_50)].sort((a, b) => countryName(a).localeCompare(countryName(b)));
@@ -821,7 +847,7 @@
     langRow.append(lang);
 
     drawList();
-    root.append(list, form, message, reset, countryRow, langRow);
+    root.append(list, form, message, reset, sectionsRow, countryRow, langRow);
     return root;
   }
 
@@ -840,25 +866,35 @@
     return button;
   }
 
-  function header() {
+  // A section title with its hide button. The first visible section also gets
+  // the refresh and settings buttons.
+  function sectionHeader(id, first) {
+    const node = el("div", first ? "th-header" : "th-header th-second");
+    node.append(el("h2", "th-heading", sectionTitle(id)));
+    if (first) {
+      const refresh = iconButton("refresh", REFRESH_ICON, t("refresh"), () => {
+        load(true);
+        loadTaste(true);
+      });
+      refresh.setAttribute("aria-busy", String(state.busy || state.tasteBusy));
+      node.append(refresh);
+    }
+    node.append(iconButton(`hide-${id}`, EYE_ICON, `${t("hide")} ${sectionTitle(id)}`, () => setHidden(id, true)));
+    if (first) node.append(iconButton("settings", SETTINGS_ICON, t("settings"), openSettings));
+    return node;
+  }
+
+  function hiddenBar() {
     const node = el("div", "th-header");
-    const refresh = iconButton("refresh", REFRESH_ICON, t("refresh"), () => {
-      load(true);
-      loadTaste(true);
+    const showAll = el("button", "th-tab", t("showAll"));
+    showAll.type = "button";
+    showAll.dataset.focus = "show-all";
+    showAll.addEventListener("click", () => {
+      state.hidden.clear();
+      save(HIDDEN_KEY, "[]");
+      render();
     });
-    refresh.setAttribute("aria-busy", String(state.busy || state.tasteBusy));
-    const toggle = iconButton(
-      "toggle",
-      state.hidden ? EYE_OFF_ICON : EYE_ICON,
-      t(state.hidden ? "showTrending" : "hideTrending"),
-      toggleTrending
-    );
-    node.append(
-      el("h2", "th-heading", t(state.hidden ? "preference" : "heading")),
-      refresh,
-      toggle,
-      iconButton("settings", SETTINGS_ICON, t("settings"), openSettings)
-    );
+    node.append(el("p", "th-message th-hidden-note", t("allHidden")), showAll, iconButton("settings", SETTINGS_ICON, t("settings"), openSettings));
     return node;
   }
 
@@ -1066,26 +1102,30 @@
     const focus = row.contains(document.activeElement) ? document.activeElement.dataset.focus : null;
     state.shown = rankPreference();
     const preferenceMessage = state.tasteBusy || state.busy ? t("loading") : t("noTaste");
-    const parts = [header()];
-    if (!state.hidden) {
-      parts.push(
-        tabBar(),
-        songList("trending", rank(state.tab), emptyMessage(), play),
-        el("h2", "th-heading th-second", t("preference"))
-      );
+    const parts = [];
+    const visible = SECTIONS.filter((id) => !state.hidden.has(id));
+    for (const id of visible) {
+      parts.push(sectionHeader(id, id === visible[0]));
+      if (id === "trending") {
+        parts.push(tabBar(), songList("trending", rank(state.tab), emptyMessage(), play));
+      } else if (id === "preference") {
+        parts.push(songList("preference", state.shown, preferenceMessage, playSurprise));
+      } else {
+        if (state.nowPlaying) {
+          const artist = state.nowPlaying.artist ? ` - ${state.nowPlaying.artist}` : "";
+          parts.push(el("p", "th-subtitle", `${t("basedOn")} ${state.nowPlaying.title}${artist}`));
+        }
+        const playingMessage = !state.nowPlaying ? t("playSomething") : state.playingBusy ? t("loading") : t("noSimilar");
+        parts.push(songList(`playing:${state.nowPlaying?.uri ?? ""}`, state.playingBusy ? [] : state.playingSongs, playingMessage, play));
+      }
     }
-    parts.push(songList("preference", state.shown, preferenceMessage, playSurprise));
-    parts.push(el("h2", "th-heading th-second", t("playing")));
-    if (state.nowPlaying) {
-      parts.push(el("p", "th-subtitle", `${t("basedOn")} ${state.nowPlaying.title}${state.nowPlaying.artist ? ` - ${state.nowPlaying.artist}` : ""}`));
-    }
-    const playingMessage = !state.nowPlaying ? t("playSomething") : state.playingBusy ? t("loading") : t("noSimilar");
-    parts.push(songList(`playing:${state.nowPlaying?.uri ?? ""}`, state.playingBusy ? [] : state.playingSongs, playingMessage, play));
+    if (!visible.length) parts.push(hiddenBar());
     row.replaceChildren(...parts);
     row.querySelectorAll(".th-list").forEach((node) => {
       node.scrollLeft = scroll[node.dataset.list] ?? 0;
     });
-    if (focus) row.querySelector(`[data-focus="${focus}"]`)?.focus();
+    // A hidden section takes its button with it, so focus moves to settings.
+    if (focus) (row.querySelector(`[data-focus="${focus}"]`) ?? row.querySelector('[data-focus="settings"]'))?.focus();
   }
 
   function mount() {
@@ -1110,6 +1150,7 @@
 #${ROW_ID} .th-header { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
 #${ROW_ID} .th-heading { font-size: 1.5rem; font-weight: 700; margin: 0 auto 0 0; color: var(--spice-text); }
 #${ROW_ID} .th-second { margin: 24px 0 8px; }
+#${ROW_ID} .th-header.th-second { margin-top: 24px; }
 #${ROW_ID} .th-subtitle { margin: -4px 0 8px; color: var(--spice-subtext); font-size: 0.875rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #${ROW_ID} .th-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
 #${ROW_ID} .th-icon { display: flex; align-items: center; justify-content: center; padding: 0; width: 32px; height: 32px; border: 0; border-radius: 50%; background: transparent; color: var(--spice-subtext); font-size: 18px; cursor: pointer; }
@@ -1122,6 +1163,10 @@
 .th-settings .th-source-tab, .th-settings .th-message { color: var(--spice-subtext); font-size: 0.875rem; }
 .th-settings .th-message { margin: 0; min-height: 1.25em; }
 .th-settings .th-language { display: flex; align-items: center; gap: 12px; }
+.th-settings .th-sections { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 0; padding: 0; border: 0; }
+.th-settings .th-sections legend { width: 100%; margin-bottom: 4px; padding: 0; }
+.th-settings input[type="checkbox"] { flex: none; margin: 0; accent-color: var(--spice-button); }
+#${ROW_ID} .th-hidden-note { margin: 0 auto 0 0; }
 .th-settings .th-form { display: flex; gap: 8px; width: 100%; }
 .th-settings input, .th-settings select { padding: 8px; border: 0; border-radius: 4px; background: var(--spice-main); color: var(--spice-text); }
 .th-settings input { flex: 1; min-width: 0; }

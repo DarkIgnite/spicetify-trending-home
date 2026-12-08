@@ -36,11 +36,11 @@ Use only one of these methods.
 
 ## Settings
 
-Use the three buttons at the top right:
+Use the buttons at the top right:
 
 - **Refresh:** gets the latest songs and new Preference picks.
-- **Hide or show Trending:** keeps only Preference on your home page.
-- **Settings:** changes playlists, country, and language.
+- **Hide (eye icon):** each section has one. Hidden sections come back from **Settings**, under **Sections**.
+- **Settings:** changes playlists, sections, country, and language.
 
 Songs are saved for 6 hours, so your home page loads quickly.
 
