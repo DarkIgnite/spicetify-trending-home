@@ -99,6 +99,10 @@
     id: {
       heading: "Lagi Trending",
       preference: "Preference",
+      playing: "Preference Playing",
+      basedOn: "Mirip dengan",
+      playSomething: "Putar lagu untuk melihat lagu populer yang mirip.",
+      noSimilar: "Belum ada lagu mirip untuk lagu ini.",
       hideTrending: "Sembunyikan Trending",
       showTrending: "Tampilkan Trending",
       noTaste: "Belum ada lagu yang cocok. Dengarkan lebih banyak lagu dulu.",
@@ -134,6 +138,10 @@
     en: {
       heading: "Trending Now",
       preference: "Preference",
+      playing: "Preference Playing",
+      basedOn: "Similar to",
+      playSomething: "Play a song to see popular songs like it.",
+      noSimilar: "No similar songs for this one yet.",
       hideTrending: "Hide Trending",
       showTrending: "Show Trending",
       noTaste: "No matching songs yet. Listen to more music first.",
@@ -207,6 +215,11 @@
     tasteBusy: false,
     hidden: readHidden(),
     playRequest: 0,
+    nowPlaying: null,
+    playingSongs: [],
+    playingBusy: false,
+    playingRequest: 0,
+    similarCache: new Map(),
     luck: new Map(),
     lastShown: new Set(),
     shown: [],
@@ -487,6 +500,7 @@
       artistUris: artists.map((a) => a.uri),
       albumUri: track.albumOfTrack?.uri ?? "",
       image: (covers.find((c) => c.height === 300) ?? covers[0])?.url ?? "",
+      plays: Number(track.playcount) || 0,
     };
   }
 
@@ -881,6 +895,57 @@
     }
   }
 
+  async function fetchSimilar(uri, limit) {
+    if (state.similarCache.has(uri)) return state.similarCache.get(uri);
+    const result = await query("internalLinkRecommenderTrack", { uri, limit });
+    const songs = (result?.data?.seoRecommendedTrack?.items ?? []).map(fromQuery).filter(Boolean);
+    state.similarCache.set(uri, songs);
+    // Keep the cache small.
+    if (state.similarCache.size > 30) state.similarCache.delete(state.similarCache.keys().next().value);
+    return songs;
+  }
+
+  // Songs like the one playing now. Popular songs first: by play count when
+  // Spotify gives one, songs that are trending now, then Spotify's own order.
+  async function updatePlaying() {
+    const item = S.Player?.data?.item;
+    const uri = item?.uri;
+    if (!uri?.startsWith("spotify:track:")) return;
+    if (uri === state.nowPlaying?.uri) return;
+    const request = ++state.playingRequest;
+    state.nowPlaying = {
+      uri,
+      title: item.name ?? item.metadata?.title ?? "",
+      artist: item.artists?.map((a) => a.name).join(", ") || item.metadata?.artist_name || "",
+    };
+    state.playingBusy = true;
+    render();
+    let songs = [];
+    try {
+      songs = await fetchSimilar(uri, 20);
+      // Widen the pool with the closest match when Spotify returns only a few.
+      if (songs.length && songs.length < 15) songs = [...songs, ...(await fetchSimilar(songs[0].uri, 20).catch(() => []))];
+    } catch (error) {
+      console.warn("[Trending Home] Could not find songs like the one playing", error);
+    }
+    if (request !== state.playingRequest) return;
+    const trending = new Set();
+    for (const source of state.sources) for (const song of state.cache[source.id]?.songs ?? []) trending.add(song.key);
+    const playingKey = songKey(state.nowPlaying.title, state.nowPlaying.artist.split(", ")[0] ?? "");
+    const seen = new Set([playingKey]);
+    const order = new Map();
+    songs.forEach((song, i) => {
+      if (seen.has(song.key) || song.uri === uri) return;
+      seen.add(song.key);
+      order.set(song, i);
+    });
+    state.playingSongs = [...order.keys()]
+      .sort((a, b) => b.plays - a.plays || trending.has(b.key) - trending.has(a.key) || order.get(a) - order.get(b))
+      .slice(0, MAX_SONGS);
+    state.playingBusy = false;
+    render();
+  }
+
   // Plays the chosen song, then similar songs in a random order.
   async function playSurprise(songs, index) {
     const song = songs[index];
@@ -971,6 +1036,12 @@
       );
     }
     parts.push(songList("preference", state.shown, preferenceMessage, playSurprise));
+    parts.push(el("h2", "th-heading th-second", t("playing")));
+    if (state.nowPlaying) {
+      parts.push(el("p", "th-subtitle", `${t("basedOn")} ${state.nowPlaying.title}${state.nowPlaying.artist ? ` - ${state.nowPlaying.artist}` : ""}`));
+    }
+    const playingMessage = !state.nowPlaying ? t("playSomething") : state.playingBusy ? t("loading") : t("noSimilar");
+    parts.push(songList(`playing:${state.nowPlaying?.uri ?? ""}`, state.playingBusy ? [] : state.playingSongs, playingMessage, play));
     row.replaceChildren(...parts);
     row.querySelectorAll(".th-list").forEach((node) => {
       node.scrollLeft = scroll[node.dataset.list] ?? 0;
@@ -999,6 +1070,7 @@
 #${ROW_ID} .th-header { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
 #${ROW_ID} .th-heading { font-size: 1.5rem; font-weight: 700; margin: 0 auto 0 0; color: var(--spice-text); }
 #${ROW_ID} .th-second { margin: 24px 0 8px; }
+#${ROW_ID} .th-subtitle { margin: -4px 0 8px; color: var(--spice-subtext); font-size: 0.875rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #${ROW_ID} .th-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
 #${ROW_ID} .th-icon { display: flex; align-items: center; justify-content: center; padding: 0; width: 32px; height: 32px; border: 0; border-radius: 50%; background: transparent; color: var(--spice-subtext); font-size: 18px; cursor: pointer; }
 #${ROW_ID} .th-icon:hover, #${ROW_ID} .th-icon:focus-visible { background: rgba(var(--spice-rgb-selected-row), 0.15); color: var(--spice-text); }
@@ -1041,5 +1113,9 @@
   detectCountry().then((code) => {
     start(code);
     mount();
+    updatePlaying();
+  });
+  S.Player?.addEventListener?.("songchange", () => {
+    if (state.ready) setTimeout(updatePlaying, 500);
   });
 })();
